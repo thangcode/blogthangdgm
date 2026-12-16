@@ -131,8 +131,14 @@ $qs = function($overrides = []) use ($q, $cat, $status) {
                     <td><small class="text-muted"><?php echo number_format((int)($row['views']??0)); ?></small></td>
                     <td><small><?php echo date('d/m/Y', strtotime($row['created_at'])); ?></small></td>
                     <td><?php echo $sb; ?></td>
-                    <td class="text-end">
-                        <a href="edit.php?id=<?php echo (int)$row['id']; ?>" class="btn btn-sm btn-outline-primary"><i class="bi bi-pencil"></i></a>
+                    <td class="text-end text-nowrap">
+                        <?php $preview_url = !empty($row['slug']) ? postUrl($row['slug']) : (BASE_URL . 'post.php?preview_id=' . (int) $row['id']); ?>
+                        <a href="<?php echo e($preview_url); ?>" target="_blank"
+                           class="btn btn-sm <?php echo $s === 1 ? 'btn-outline-secondary' : 'btn-outline-warning text-dark'; ?>"
+                           title="<?php echo $s === 1 ? 'Xem bài viết công khai' : 'Xem trước bản nháp ở giao diện đăng'; ?>">
+                            <i class="bi bi-eye"></i>
+                        </a>
+                        <a href="edit.php?id=<?php echo (int)$row['id']; ?>" class="btn btn-sm btn-outline-primary" title="Sửa bài viết"><i class="bi bi-pencil"></i></a>
                         <form method="POST" class="d-inline" onsubmit="return confirm('Xóa bài viết này?');">
                             <input type="hidden" name="csrf_token" value="<?php echo e(generate_csrf_token()); ?>">
                             <input type="hidden" name="delete_id" value="<?php echo (int)$row['id']; ?>">

@@ -4,6 +4,8 @@
 require_once 'config/database.php';
 require_once 'includes/functions.php';
 
+$can_preview = function_exists('can_preview_unpublished_content') && can_preview_unpublished_content();
+
 $path = isset($_GET['path']) ? trim((string) $_GET['path'], '/') : '';
 
 if ($path === '' || strpos($path, '/') !== false) {
@@ -14,7 +16,8 @@ if ($path === '' || strpos($path, '/') !== false) {
 
 // 1) Bài viết theo slug (ưu tiên cao nhất)
 try {
-    $stmt = $pdo->prepare("SELECT id FROM posts WHERE slug = ? AND status = 1 AND deleted_at IS NULL LIMIT 1");
+    $post_status_sql = $can_preview ? '' : ' AND status = 1';
+    $stmt = $pdo->prepare("SELECT id FROM posts WHERE slug = ?{$post_status_sql} AND deleted_at IS NULL LIMIT 1");
     $stmt->execute([$path]);
     if ($stmt->fetchColumn()) {
         $_GET['slug'] = $path;
@@ -27,7 +30,8 @@ try {
 
 // 2) Trang tĩnh (page) theo slug
 try {
-    $stmt = $pdo->prepare("SELECT id FROM pages WHERE slug = ? AND status = 1 AND deleted_at IS NULL LIMIT 1");
+    $page_status_sql = $can_preview ? '' : ' AND status = 1';
+    $stmt = $pdo->prepare("SELECT id FROM pages WHERE slug = ?{$page_status_sql} AND deleted_at IS NULL LIMIT 1");
     $stmt->execute([$path]);
     if ($stmt->fetchColumn()) {
         $_GET['slug'] = $path;

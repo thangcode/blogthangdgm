@@ -9,10 +9,38 @@ require_once 'includes/url-helper.php';
 require_once 'includes/blog.php';
 require_once 'includes/widgets.php';
 
+$can_preview = function_exists('can_preview_unpublished_content') && can_preview_unpublished_content();
+
+// Cho phép Admin / Quản lý bấm "Đăng công khai ngay" trực tiếp từ thanh Xem trước bản nháp
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['preview_action'] ?? '') === 'publish_now') {
+    if (!$can_preview) {
+        http_response_code(403);
+        exit('Forbidden');
+    }
+    require_valid_csrf_token();
+    $pub_id = (int) ($_POST['post_id'] ?? 0);
+    if ($pub_id > 0) {
+        $st_pub = $pdo->prepare("SELECT id, title, slug FROM posts WHERE id = ? AND deleted_at IS NULL LIMIT 1");
+        $st_pub->execute([$pub_id]);
+        $pub_row = $st_pub->fetch();
+        if ($pub_row) {
+            $pdo->prepare("UPDATE posts SET status = 1, updated_at = NOW() WHERE id = ?")->execute([$pub_id]);
+            if (function_exists('log_activity')) {
+                log_activity('update', 'post', $pub_id, 'Đăng công khai bài viết từ chế độ Xem trước: ' . $pub_row['title']);
+            }
+            if (class_exists('PageCache')) {
+                try { PageCache::invalidateContent('post', $pub_id, (string) $pub_row['slug']); } catch (Throwable $e) {}
+            }
+            redirect(postUrl((string) $pub_row['slug'], true) . '?published=1');
+        }
+    }
+}
+
 $slug = isset($_GET['slug']) ? (string) $_GET['slug'] : '';
+$preview_id = $can_preview ? (int) ($_GET['preview_id'] ?? 0) : 0;
 
 $_cache_key = 'post_' . preg_replace('/[^a-z0-9-]/', '', strtolower($slug));
-if ($slug) {
+if ($slug && !$can_preview && empty($_GET['preview_id']) && empty($_GET['published'])) {
     frontend_cache_prelude($pdo, $_cache_key, ['page_title' => $page_title ?? '']);
     if (PageCache::get($_cache_key)) {
         exit;
@@ -22,8 +50,13 @@ if ($slug) {
 
 $post = null;
 if ($slug) {
-    $stmt = $pdo->prepare("SELECT * FROM posts WHERE slug = ? AND status = 1 AND deleted_at IS NULL LIMIT 1");
+    $post_status_sql = $can_preview ? '' : ' AND status = 1';
+    $stmt = $pdo->prepare("SELECT * FROM posts WHERE slug = ?{$post_status_sql} AND deleted_at IS NULL LIMIT 1");
     $stmt->execute([$slug]);
+    $post = $stmt->fetch();
+} elseif ($preview_id > 0) {
+    $stmt = $pdo->prepare("SELECT * FROM posts WHERE id = ? AND deleted_at IS NULL LIMIT 1");
+    $stmt->execute([$preview_id]);
     $post = $stmt->fetch();
 }
 
@@ -33,10 +66,16 @@ if (!$post) {
     exit;
 }
 
-// Tăng lượt xem (không chặn render; bỏ qua nếu lỗi)
-try {
-    $pdo->prepare("UPDATE posts SET views = views + 1 WHERE id = ?")->execute([(int) $post['id']]);
-} catch (Throwable $e) {}
+$is_unpublished_preview = ((int) ($post['status'] ?? 1) !== 1);
+if ($is_unpublished_preview) {
+    header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
+    header('X-Robots-Tag: noindex, nofollow');
+} else {
+    // Tăng lượt xem chỉ với bài đã xuất bản (không đếm lượt Admin xem trước bản nháp)
+    try {
+        $pdo->prepare("UPDATE posts SET views = views + 1 WHERE id = ?")->execute([(int) $post['id']]);
+    } catch (Throwable $e) {}
+}
 
 $categories = blog_post_categories($pdo, (int) $post['id']);
 $primary_cat = blog_primary_category($pdo, $post);
@@ -93,6 +132,9 @@ $seo->setTitle($post['meta_title'] ?: $post['title'])
 if (!empty($post['thumbnail'])) {
     $seo->setOgImage($post['thumbnail']);
 }
+if ($is_unpublished_preview) {
+    $seo->setRobots(false);
+}
 
 $seo->setArticleData([
     'title'          => $post['title'],
@@ -131,6 +173,34 @@ require_once 'includes/header.php';
 
 <div class="blog-single py-4 py-md-5">
     <div class="container">
+        <?php if ($is_unpublished_preview):
+            $preview_label = ((int) $post['status'] === 0) ? 'BẢN NHÁP (CHƯA ĐĂNG)' : 'BÀI ĐANG ẨN';
+        ?>
+            <div class="alert alert-warning border-warning shadow-sm rounded-3 d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4" role="status">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="badge bg-warning text-dark px-2 py-1"><i class="bi bi-eye-fill me-1"></i>XEM TRƯỚC: <?php echo $preview_label; ?></span>
+                    <span class="small text-dark">Bạn đang xem trước ở giao diện đăng thật dành cho Quản trị viên. Khách truy cập chưa thể thấy bài viết này.</span>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <a href="<?php echo BASE_URL; ?>admin/posts/edit.php?id=<?php echo (int) $post['id']; ?>" class="btn btn-sm btn-outline-dark fw-semibold">
+                        <i class="bi bi-pencil-square me-1"></i>Chỉnh sửa
+                    </a>
+                    <form method="POST" action="" class="d-inline" onsubmit="return confirm('Đăng công khai bài viết này ngay bây giờ?');">
+                        <input type="hidden" name="csrf_token" value="<?php echo e(generate_csrf_token()); ?>">
+                        <input type="hidden" name="preview_action" value="publish_now">
+                        <input type="hidden" name="post_id" value="<?php echo (int) $post['id']; ?>">
+                        <button type="submit" class="btn btn-sm btn-success fw-semibold">
+                            <i class="bi bi-check2-circle me-1"></i>Đăng công khai ngay
+                        </button>
+                    </form>
+                </div>
+            </div>
+        <?php elseif ($can_preview && ($_GET['published'] ?? '') === '1'): ?>
+            <div class="alert alert-success alert-dismissible fade show shadow-sm rounded-3 mb-4" role="status">
+                <i class="bi bi-check-circle-fill me-1"></i><strong>Đã đăng công khai!</strong> Bài viết hiện đã hiển thị cho tất cả độc giả.
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Đóng"></button>
+            </div>
+        <?php endif; ?>
         <nav aria-label="breadcrumb" class="breadcrumb-premium">
             <ol class="breadcrumb">
                 <li class="breadcrumb-item"><a href="<?php echo BASE_URL; ?>"><i class="bi bi-house-door-fill"></i> Trang chủ</a></li>
@@ -313,4 +383,4 @@ require_once 'includes/header.php';
 
 <?php
 require_once 'includes/footer.php';
-if ($slug) { PageCache::save(); }
+if ($slug && !$is_unpublished_preview && !$can_preview && empty($_GET['published'])) { PageCache::save(); }

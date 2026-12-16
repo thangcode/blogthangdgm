@@ -458,6 +458,26 @@ function admin_remember_cookie_name()
     return 'store_admin_remember';
 }
 
+/**
+ * Kiểm tra người truy cập hiện tại là Admin hoặc Quản lý trang (được phép xem trước bài nháp / bài ẩn).
+ */
+function can_preview_unpublished_content(): bool
+{
+    if (session_status() === PHP_SESSION_NONE) {
+        $hasSession = !empty($_COOKIE[session_name()]);
+        $hasRemember = !empty($_COOKIE[admin_remember_cookie_name()]);
+        if (!$hasSession && !$hasRemember) {
+            return false;
+        }
+        @session_start();
+    }
+    if (is_admin_logged_in()) {
+        return true;
+    }
+    $role = strtolower(trim((string) ($_SESSION['user_role'] ?? '')));
+    return !empty($_SESSION['user_id']) && in_array($role, ['admin', 'manager', 'editor'], true);
+}
+
 function admin_remember_duration()
 {
     return 7 * 24 * 60 * 60;

@@ -15,8 +15,14 @@ $cur_status = $_POST['status'] ?? ($post['status'] ?? 1);
     <div class="d-flex justify-content-between flex-wrap flex-md-nowrap align-items-center pt-3 pb-2 mb-3 border-bottom">
         <h1 class="h2"><?php echo $is_edit ? 'Sửa bài viết' : 'Thêm bài viết'; ?></h1>
         <div class="d-flex gap-2">
-            <?php if ($is_edit && !empty($post['slug'])): ?>
-                <a href="<?php echo e(postUrl($post['slug'], true)); ?>" target="_blank" class="btn btn-outline-primary"><i class="bi bi-box-arrow-up-right"></i> Xem bài viết</a>
+            <?php if ($is_edit):
+                $form_view_url = !empty($post['slug']) ? postUrl($post['slug'], true) : (BASE_URL . 'post.php?preview_id=' . (int) $post['id']);
+                $is_draft_view = ((int) ($post['status'] ?? 1) !== 1);
+            ?>
+                <a href="<?php echo e($form_view_url); ?>" target="_blank" class="btn <?php echo $is_draft_view ? 'btn-warning fw-semibold' : 'btn-outline-primary'; ?>">
+                    <i class="bi <?php echo $is_draft_view ? 'bi-eye-fill' : 'bi-box-arrow-up-right'; ?>"></i>
+                    <?php echo $is_draft_view ? 'Xem trước bài nháp' : 'Xem bài viết'; ?>
+                </a>
             <?php endif; ?>
             <a href="index.php" class="btn btn-outline-secondary"><i class="bi bi-arrow-left"></i> Quay lại</a>
         </div>

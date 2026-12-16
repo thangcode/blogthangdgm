@@ -960,7 +960,7 @@ Quy trình chuẩn khi tôi yêu cầu bạn viết bài cho website:
      "title": "Tiêu đề bài viết chuẩn SEO",
      "summary": "Tóm tắt hấp dẫn 2-3 câu chứa từ khóa chính",
      "content_format": "html",
-     "content": "<h2>Mở đầu...</h2><p>Nội dung chi tiết HTML (hoặc Markdown nếu đặt content_format='markdown'). Không dùng thẻ h1 trong bài.</p>",
+     "content": "<h2>Mở đầu...</h2><p>Nội dung chi tiết HTML (hoặc Markdown nếu đặt content_format='markdown'). Không dùng thẻ h1 trong bài. Nếu có bảng <table>, tiêu đề cột <th> phải ngắn gọn 2-4 từ trên 1 dòng.</p>",
      "thumbnail": "assets/uploads/media/...",
      "thumbnail_alt": "Alt ảnh đại diện",
      "categories": ["slug-hoac-id-chuyen-muc"],
@@ -1187,7 +1187,7 @@ function buildAgentPromptText(apiKey) {
         '   - Hoặc nhờ AI trên web vẽ ảnh: POST ' + AGENT_API_ENDPOINT + '?action=ai_generate_image (JSON {"prompt":"...","alt":"..."}).',
         '   -> Dùng `media.file_path` cho trường `thumbnail` và `media.url` để chèn <img src="..."> trong bài.',
         '3) Tạo bài viết: POST ' + AGENT_API_ENDPOINT + '?action=post_create với JSON:',
-        '   {"title":"...","summary":"...","content_format":"html","content":"<h2>...</h2><p>...</p>","thumbnail":"...","thumbnail_alt":"...","categories":["..."],"tags":["..."],"focus_keyword":"...","meta_title":"...","meta_description":"...","status":"published"}',
+        '   {"title":"...","summary":"...","content_format":"html","content":"<h2>...</h2><p>...</p> (tiêu đề cột <th> trong bảng ngắn gọn 2-4 từ)","thumbnail":"...","thumbnail_alt":"...","categories":["..."],"tags":["..."],"focus_keyword":"...","meta_title":"...","meta_description":"...","status":"published"}',
         '4) Trả lại link `post.url` và `post.edit_url` sau khi đăng thành công.'
     ].join('\n');
 }

@@ -57,11 +57,14 @@ tmp_check_tables.php
 # 12. Server-specific (modified by admin panel)
 .htaccess
 
+!/api/.htaccess
+
 # 12b. Agent / IDE / workspace (chi dung khi phat trien, KHONG deploy ra server)
 /.agent/
 /.agents/
 /.kiro/
 /.claude/
+/.devin/
 /AGENTS.md
 *.code-workspace
 

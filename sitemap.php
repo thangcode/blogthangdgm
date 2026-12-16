@@ -103,7 +103,6 @@ try {
 
     // 2. Trang tĩnh
     $static_pages = [
-        'gioi-thieu' => ['file' => 'about.php', 'freq' => 'monthly', 'priority' => '0.5'],
         'lien-he'    => ['file' => 'contact.php', 'freq' => 'monthly', 'priority' => '0.5'],
     ];
     foreach ($static_pages as $seo_url => $settings) {

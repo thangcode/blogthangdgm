@@ -588,6 +588,10 @@ catch (Exception $e) { /* Ignore sidebar error */
                 class="nav-link-admin <?php echo ($current_page == 'ai-jobs') ? 'active' : ''; ?>">
                 <i class="bi bi-list-task"></i> Hàng đợi AI
             </a>
+            <a href="<?php echo BASE_URL; ?>admin/agent-api/index.php"
+                class="nav-link-admin <?php echo ($current_page == 'agent-api') ? 'active' : ''; ?>">
+                <i class="bi bi-plug"></i> Cổng Agent API
+            </a>
             <?php $seo_open = in_array($current_page, ['seo', 'seo-redirects']); ?>
             <button class="nav-link-admin nav-group-toggle w-100 text-start border-0 bg-transparent"
                     data-bs-toggle="collapse" data-bs-target="#seoGroup"

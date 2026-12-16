@@ -231,7 +231,6 @@ RewriteRule ^tag/([^/]+)/?$ tag.php?slug=\$1 [L,QSA]
 RewriteCond %{THE_REQUEST} \s/contact\.php [NC]
 RewriteRule ^ lien-he [R=301,L]
 RewriteRule ^lien-he/?$ contact.php [L,QSA]
-RewriteRule ^gioi-thieu/?$ about.php [L,QSA]
 
 # llms.txt cho công cụ AI (GEO)
 RewriteRule ^llms\.txt$ llms.php [L]

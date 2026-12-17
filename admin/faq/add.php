@@ -14,9 +14,10 @@ $error = '';
 $success = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $question = trim($_POST['question']);
-    $answer = trim($_POST['answer']);
-    $sort_order = (int) $_POST['sort_order'];
+    require_valid_csrf_token();
+    $question = trim($_POST['question'] ?? '');
+    $answer = trim($_POST['answer'] ?? '');
+    $sort_order = (int) ($_POST['sort_order'] ?? 0);
     $status = isset($_POST['status']) ? 1 : 0;
 
     if (empty($question) || empty($answer)) {
@@ -27,7 +28,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt->execute([$question, $answer, $sort_order, $status]);
             $success = 'Thêm FAQ thành công!';
         } catch (PDOException $e) {
-            $error = 'Lỗi: ' . $e->getMessage();
+            error_log('FAQ add error: ' . $e->getMessage());
+            $error = 'Lỗi cơ sở dữ liệu khi thêm FAQ.';
         }
     }
 }
@@ -50,19 +52,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <div class="card-body p-4 p-md-5">
                     <?php if ($error): ?>
                         <div class="alert alert-danger alert-dismissible fade show rounded-3" role="alert">
-                            <i class="bi bi-exclamation-triangle-fill me-2"></i> <?php echo $error; ?>
+                            <i class="bi bi-exclamation-triangle-fill me-2"></i> <?php echo e($error); ?>
                             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
                         </div>
                     <?php endif; ?>
 
                     <?php if ($success): ?>
                         <div class="alert alert-success alert-dismissible fade show rounded-3" role="alert">
-                            <i class="bi bi-check-circle-fill me-2"></i> <?php echo $success; ?>
+                            <i class="bi bi-check-circle-fill me-2"></i> <?php echo e($success); ?>
                             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
                         </div>
                     <?php endif; ?>
 
                     <form method="POST" action="">
+                        <input type="hidden" name="csrf_token" value="<?php echo e(generate_csrf_token()); ?>">
                         <div class="mb-4">
                             <label for="question" class="form-label fw-bold">Câu hỏi <span
                                     class="text-danger">*</span></label>
@@ -82,7 +85,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             <div class="col-md-6 mb-4">
                                 <label for="sort_order" class="form-label fw-bold">Thứ tự hiển thị</label>
                                 <input type="number" class="form-control rounded-3" id="sort_order" name="sort_order"
-                                    value="<?php echo $_POST['sort_order'] ?? 0; ?>">
+                                    value="<?php echo (int) ($_POST['sort_order'] ?? 0); ?>">
                             </div>
 
                             <div class="col-md-6 mb-4 d-flex align-items-center">

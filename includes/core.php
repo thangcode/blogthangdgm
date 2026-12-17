@@ -14,22 +14,45 @@ function check_system_integrity()
         return $result;
     }
 
-    // DANH SÁCH DOMAIN ĐƯỢC PHÉP CHẠY
-    // Bạn hãy thêm domain của khách hàng vào đây.
-    $allowed_domains = [
+    // DANH SÁCH DOMAIN PRODUCTION ĐƯỢC PHÉP CHẠY
+    $prod_domains = [
+        'thang-dgm.com', // Domain production chính thức
+    ];
+    $dev_domains = [
         'localhost',
         '127.0.0.1',
         'blogthangdgm.test', // Local development domain
-        'thang-dgm.com' // Domain production chính thức
     ];
 
-    $current_domain = $_SERVER['HTTP_HOST'] ?? 'localhost';
+    if (PHP_SAPI === 'cli') {
+        $result = true;
+        return $result;
+    }
 
-    // Loại bỏ www. và port (nếu có)
-    $current_domain = str_replace('www.', '', $current_domain);
-    $current_domain = explode(':', $current_domain)[0];
+    $raw_host = trim((string) ($_SERVER['HTTP_HOST'] ?? ''));
+    if ($raw_host === '' || !preg_match('/^(?:[a-z0-9-]+\.)*[a-z0-9-]+(?::\d{1,5})?$/i', $raw_host)) {
+        $result = false;
+        return $result;
+    }
 
-    $result = in_array($current_domain, $allowed_domains, true);
+    $parts = explode(':', strtolower($raw_host), 2);
+    $current_domain = preg_replace('/^www\./i', '', $parts[0]);
+    $port = $parts[1] ?? '';
+
+    if (in_array($current_domain, $prod_domains, true)) {
+        // Trên domain chính thức chỉ chấp nhận không khai báo port hoặc port chuẩn 80/443
+        $result = ($port === '' || $port === '80' || $port === '443');
+        return $result;
+    }
+
+    $remote = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+    $cfIp = trim((string) ($_SERVER['HTTP_CF_CONNECTING_IP'] ?? ''));
+    $xffFirst = trim(explode(',', (string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''))[0]);
+    $isLocalClient = in_array($remote, ['127.0.0.1', '::1'], true)
+        && $cfIp === ''
+        && ($xffFirst === '' || in_array($xffFirst, ['127.0.0.1', '::1'], true));
+
+    $result = $isLocalClient && in_array($current_domain, $dev_domains, true);
     return $result;
 }
 
@@ -69,7 +92,7 @@ function get_setting($key, $default = '')
         </div>
         <h1>License Violation</h1>
         <p>Hệ thống phát hiện source code đang chạy trên tên miền không được cấp phép. Vui lòng liên hệ nhà phát triển để kích hoạt bản quyền.</p>
-        <div class="domain">' . htmlspecialchars($_SERVER['HTTP_HOST']) . '</div>
+        <div class="domain">' . htmlspecialchars((string) ($_SERVER['HTTP_HOST'] ?? ''), ENT_QUOTES, 'UTF-8') . '</div>
         <a href="https://zalo.me/0362360364" class="btn">Liên hệ hỗ trợ</a>
         <div class="footer">
             System Integrity Check &bull; Error Code: LIC_INVALID_DOMAIN

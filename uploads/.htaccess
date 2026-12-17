@@ -1,0 +1,17 @@
+# Bao mat thu muc upload: CHAN thuc thi moi loai script (defense-in-depth).
+<FilesMatch "(?i)\.(php|php3|php4|php5|php6|php7|php8|phtml|phps|pht|phar|pl|py|cgi|asp|aspx|jsp|jspx|sh|bash|exe|com|bat|cmd|htaccess|htpasswd)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+<IfModule mod_mime.c>
+    RemoveHandler .php .php3 .php4 .php5 .php6 .php7 .php8 .phtml .phps .pht .phar .cgi .pl .py .jsp
+    RemoveType .php .php3 .php4 .php5 .php6 .php7 .php8 .phtml .phps .pht .phar
+</IfModule>
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+</IfModule>

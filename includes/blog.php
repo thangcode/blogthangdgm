@@ -105,9 +105,21 @@ function blog_build_toc(string $html): array
         // Gắn id vào heading đầu tiên khớp (chưa có id)
         $orig = $mt[0];
         if (preg_match('/\sid=["\']([^"\']+)["\']/i', $orig, $id_match) && trim($id_match[1]) !== '') {
-            $id = trim(html_entity_decode($id_match[1], ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            $decodedId = trim(html_entity_decode($id_match[1], ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            $safeId = preg_replace('/[^A-Za-z0-9._:-]+/', '-', $decodedId);
+            $safeId = trim((string) $safeId, '-');
+            if ($safeId !== '') {
+                $id = $safeId;
+            }
+            if ($id !== $id_match[1]) {
+                $new = preg_replace('/\sid=["\'][^"\']*["\']/i', ' id="' . htmlspecialchars($id, ENT_QUOTES, 'UTF-8') . '"', $orig, 1);
+                $pos = strpos($html, $orig);
+                if ($pos !== false) {
+                    $html = substr_replace($html, $new, $pos, strlen($orig));
+                }
+            }
         } else {
-            $new = preg_replace('/<h' . $level . '\b/i', '<h' . $level . ' id="' . $id . '"', $orig, 1);
+            $new = preg_replace('/<h' . $level . '\b/i', '<h' . $level . ' id="' . htmlspecialchars($id, ENT_QUOTES, 'UTF-8') . '"', $orig, 1);
             $pos = strpos($html, $orig);
             if ($pos !== false) {
                 $html = substr_replace($html, $new, $pos, strlen($orig));
@@ -122,7 +134,7 @@ function blog_build_toc(string $html): array
     $toc = '<nav class="blog-toc" aria-labelledby="blogTocTitle"><details class="blog-toc__details"><summary class="blog-toc__title" id="blogTocTitle"><span><i class="bi bi-list-ul"></i> Mục lục</span><span class="blog-toc__toggle" aria-hidden="true"></span></summary><ol>';
     foreach ($items as $it) {
         $cls = $it['level'] === 3 ? ' class="toc-sub"' : '';
-        $toc .= '<li' . $cls . '><a href="#' . $it['id'] . '">' . htmlspecialchars($it['text'], ENT_QUOTES, 'UTF-8') . '</a></li>';
+        $toc .= '<li' . $cls . '><a href="#' . htmlspecialchars((string) $it['id'], ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($it['text'], ENT_QUOTES, 'UTF-8') . '</a></li>';
     }
     $toc .= '</ol></details></nav>';
     return [$toc, $html];
@@ -432,27 +444,61 @@ function blog_record_slug_redirect(PDO $pdo, string $oldSlug, string $newSlug, i
  */
 function blog_upload_document(array $file): array
 {
-    if (!isset($file['error']) || $file['error'] !== UPLOAD_ERR_OK) {
+    if (!isset($file['error'], $file['tmp_name']) || $file['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])) {
+        return [null, null];
+    }
+    $maxDocBytes = 25 * 1024 * 1024; // tối đa 25MB
+    $size = isset($file['size']) ? (int) $file['size'] : (int) @filesize($file['tmp_name']);
+    if ($size <= 0 || $size > $maxDocBytes) {
         return [null, null];
     }
     $allowed = [
-        'pdf'  => 'application/pdf',
-        'doc'  => 'application/msword',
-        'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        'xls'  => 'application/vnd.ms-excel',
-        'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'ppt'  => 'application/vnd.ms-powerpoint',
-        'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-        'zip'  => 'application/zip',
+        'pdf'  => ['application/pdf'],
+        'doc'  => ['application/msword', 'application/vnd.ms-office', 'application/octet-stream'],
+        'docx' => ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/zip'],
+        'xls'  => ['application/vnd.ms-excel', 'application/vnd.ms-office', 'application/octet-stream'],
+        'xlsx' => ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip'],
+        'ppt'  => ['application/vnd.ms-powerpoint', 'application/vnd.ms-office', 'application/octet-stream'],
+        'pptx' => ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'application/zip'],
+        'zip'  => ['application/zip', 'application/x-zip-compressed'],
     ];
-    $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+    $ext = strtolower(pathinfo((string) ($file['name'] ?? ''), PATHINFO_EXTENSION));
     if (!isset($allowed[$ext])) {
         return [null, null];
     }
+    $finfo = new finfo(FILEINFO_MIME_TYPE);
+    $detectedMime = strtolower((string) $finfo->file($file['tmp_name']));
+    if (!in_array($detectedMime, $allowed[$ext], true)) {
+        return [null, null];
+    }
+    // Với PDF, kiểm tra thêm chữ ký đầu file %PDF-
+    if ($ext === 'pdf') {
+        $fh = @fopen($file['tmp_name'], 'rb');
+        $head = $fh ? (string) fread($fh, 5) : '';
+        if ($fh) {
+            fclose($fh);
+        }
+        if ($head !== '%PDF-') {
+            return [null, null];
+        }
+    }
     $dir = ROOT_PATH . 'assets/uploads/documents/';
-    if (!is_dir($dir)) @mkdir($dir, 0755, true);
+    if (!is_dir($dir)) {
+        @mkdir($dir, 0755, true);
+    }
+    $ht = $dir . '.htaccess';
+    if (!is_file($ht)) {
+        @file_put_contents(
+            $ht,
+            "<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n</IfModule>\n"
+        );
+    }
+    $idx = $dir . 'index.html';
+    if (!is_file($idx)) {
+        @file_put_contents($idx, "<!doctype html><title>403</title>");
+    }
     $origName = preg_replace('/[^\p{L}\p{N}\.\-_ ]+/u', '', (string) $file['name']);
-    $safe = 'doc_' . bin2hex(random_bytes(6)) . '.' . $ext;
+    $safe = 'doc_' . bin2hex(random_bytes(8)) . '.' . $ext;
     if (!move_uploaded_file($file['tmp_name'], $dir . $safe)) {
         return [null, null];
     }
@@ -623,6 +669,15 @@ if (!function_exists('blog_import_remote_image')) {
         $url = trim($url);
         if ($url === '' || !in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true)) return null;
         if (!function_exists('curl_init')) return null;
+        $pinnedResolve = null;
+        if (function_exists('app_validate_public_outbound_url')) {
+            $ssrfCheck = app_validate_public_outbound_url($url, [80, 443]);
+            if (empty($ssrfCheck['ok'])) return null;
+            if (!empty($ssrfCheck['host']) && !empty($ssrfCheck['ip']) && !filter_var($ssrfCheck['host'], FILTER_VALIDATE_IP)) {
+                $ipFmt = strpos($ssrfCheck['ip'], ':') !== false ? '[' . $ssrfCheck['ip'] . ']' : $ssrfCheck['ip'];
+                $pinnedResolve = [$ssrfCheck['host'] . ':' . $ssrfCheck['port'] . ':' . $ipFmt];
+            }
+        }
         $timeout = max(1.0, min(30.0, (float) ($opts['timeout'] ?? 15.0)));
         $deadline = is_numeric($opts['deadline'] ?? null) ? (float) $opts['deadline'] : microtime(true) + $timeout;
         $remaining = min($timeout, $deadline - microtime(true));
@@ -653,8 +708,8 @@ if (!function_exists('blog_import_remote_image')) {
         }
         curl_setopt_array($ch, $ssl);
         $curlOpts = [
-            CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_MAXREDIRS => 3,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_MAXREDIRS => 0,
             CURLOPT_TIMEOUT_MS => max(1, (int) floor($remaining * 1000)),
             CURLOPT_CONNECTTIMEOUT_MS => max(1, (int) floor($connectTimeout * 1000)),
             CURLOPT_NOSIGNAL => true,
@@ -673,6 +728,9 @@ if (!function_exists('blog_import_remote_image')) {
         if (defined('CURLOPT_REDIR_PROTOCOLS')) {
             $curlOpts[CURLOPT_REDIR_PROTOCOLS] = CURLPROTO_HTTP | CURLPROTO_HTTPS;
         }
+        if ($pinnedResolve !== null && defined('CURLOPT_RESOLVE')) {
+            $curlOpts[CURLOPT_RESOLVE] = $pinnedResolve;
+        }
         curl_setopt_array($ch, $curlOpts);
         $ok = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -682,18 +740,24 @@ if (!function_exists('blog_import_remote_image')) {
         if ($contentType !== '' && strpos($contentType, 'image/') !== 0 && $contentType !== 'application/octet-stream') return null;
         $info = @getimagesizefromstring($data);
         if ($info === false || empty($info[0])) return null;
+        if (function_exists('app_validate_image_dimensions') && !app_validate_image_dimensions($info[0] ?? 0, $info[1] ?? 0)) return null;
         $mime = $info['mime'] ?? 'image/jpeg';
         $extMap = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'image/gif' => 'gif'];
-        $ext = $extMap[$mime] ?? 'jpg';
+        if (!isset($extMap[$mime])) return null;
+        $ext = $extMap[$mime];
         $root = defined('ROOT_PATH') ? rtrim(ROOT_PATH, '/\\') . '/' : dirname(__DIR__) . '/';
         $ym = date('Y/m');
         $dir = $root . 'assets/uploads/media/' . $ym . '/';
-        if (!is_dir($dir)) @mkdir($dir, 0775, true);
+        if (!is_dir($dir)) @mkdir($dir, 0755, true);
         $base = function_exists('create_slug') ? create_slug($altName ?: 'thumb') : 'thumb';
         if ($base === '') $base = 'thumb';
         $stored = date('YmdHis') . '-' . bin2hex(random_bytes(4)) . '-' . substr($base, 0, 40) . '.' . $ext;
         $abs = $dir . $stored;
         if (@file_put_contents($abs, $data) === false) return null;
+        if (!function_exists('sanitize_uploaded_image') || !sanitize_uploaded_image($abs, $mime)) {
+            @unlink($abs);
+            return null;
+        }
         $rel = 'assets/uploads/media/' . $ym . '/' . $stored;
         if (function_exists('register_media_file')) @register_media_file($pdo, $abs, $rel, ($altName ?: $stored));
         return $rel;

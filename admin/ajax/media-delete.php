@@ -93,6 +93,11 @@ foreach ($ids as $id) {
         continue;
     }
 
+    if (!is_safe_media_path($file_path)) {
+        $failed_items[] = ['id' => $id, 'name' => $original_name, 'reason' => 'Đường dẫn file nằm ngoài thư mục media được phép.'];
+        continue;
+    }
+
     // Attempt delete
     try {
         $pdo->beginTransaction();
@@ -101,9 +106,9 @@ foreach ($ids as $id) {
         $stmt_del->execute([$id]);
 
         if ($stmt_del->rowCount() === 1) {
-            $abs_path = ROOT_PATH . $file_path;
-            if (is_file($abs_path)) {
-                @unlink($abs_path);
+            $safe_abs = app_safe_deletable_upload_path($file_path);
+            if ($safe_abs !== null) {
+                @unlink($safe_abs);
             }
             $pdo->commit();
             $deleted_count++;

@@ -29,6 +29,7 @@ if ($slug) {
 }
 
 if (!$category) {
+    PageCache::cancel();
     header("HTTP/1.1 404 Not Found");
     require '404.php';
     exit;
@@ -57,7 +58,10 @@ try {
     $total = (int) $cnt->fetchColumn();
 } catch (Throwable $e) { $total = 0; }
 $total_pages = max(1, (int) ceil($total / $per_page));
-if ($page > $total_pages) $page = $total_pages;
+if ($page > $total_pages) {
+    PageCache::cancel();
+    $page = $total_pages;
+}
 $offset = ($page - 1) * $per_page;
 
 try {
@@ -147,7 +151,7 @@ require_once 'includes/header.php';
 
                 <?php if (!empty($category['content'])): ?>
                     <section class="archive-desc mt-5">
-                        <?php echo $category['content']; ?>
+                        <?php echo function_exists('app_sanitize_rich_html') ? app_sanitize_rich_html((string) $category['content']) : $category['content']; ?>
                     </section>
                 <?php elseif (!empty($category['description'])): ?>
                     <section class="archive-desc mt-5">

@@ -21,10 +21,15 @@ if (
     $protocol = 'https';
 }
 
-$host = $_SERVER['HTTP_HOST'] ?? 'localhost';
+$__raw_host = trim((string) ($_SERVER['HTTP_HOST'] ?? 'localhost'));
+if (!preg_match('/^(?:[a-z0-9-]+\.)*[a-z0-9-]+(?::\d{1,5})?$/i', $__raw_host)) {
+    $__raw_host = 'localhost';
+}
+$host = $__raw_host;
+$__host_only = strtolower(explode(':', $host)[0]);
 $base_path = '/'; 
 
-if ($host === 'localhost' || $host === '127.0.0.1') {
+if ($__host_only === 'localhost' || $__host_only === '127.0.0.1') {
     $base_path = '/store/';
 }
 
@@ -49,8 +54,21 @@ define('SITE_NAME', 'ShopSieuSale');
 // Timezone
 date_default_timezone_set('Asia/Ho_Chi_Minh');
 
-// Error Reporting (Set to 0 for production)
+// Error Reporting — tắt hiển thị lỗi trên production, chỉ bật ở local loopback
 error_reporting(E_ALL);
-ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
+$__remote_ip = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+$__cf_ip = trim((string) ($_SERVER['HTTP_CF_CONNECTING_IP'] ?? ''));
+$__xff_first = trim(explode(',', (string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? ''))[0]);
+$__is_loopback_client = (PHP_SAPI === 'cli')
+    || (in_array($__remote_ip, ['127.0.0.1', '::1'], true)
+        && $__cf_ip === ''
+        && ($__xff_first === '' || in_array($__xff_first, ['127.0.0.1', '::1'], true)));
+if ($__is_loopback_client && (in_array($__host_only, ['localhost', '127.0.0.1'], true) || preg_match('/\.(test|local)$/i', $__host_only) === 1)) {
+    ini_set('display_errors', 1);
+    ini_set('display_startup_errors', 1);
+} else {
+    ini_set('display_errors', 0);
+    ini_set('display_startup_errors', 0);
+    ini_set('log_errors', 1);
+}
 ?>

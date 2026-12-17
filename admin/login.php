@@ -101,7 +101,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <?php echo SITE_NAME; ?>
     </title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link href="<?php echo BASE_URL; ?>assets/css/fonts.css" rel="stylesheet">
+    <link href="<?php echo e(BASE_URL); ?>assets/css/fonts.css" rel="stylesheet">
     <style>
         body {
             background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%);
@@ -169,7 +169,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         <?php if ($error): ?>
         <div class="alert alert-danger border-0 shadow-sm" style="border-radius: 12px;">
-            <i class="bi bi-exclamation-triangle me-2"></i><?php echo $error; ?>
+            <i class="bi bi-exclamation-triangle me-2"></i><?php echo e($error); ?>
         </div>
         <?php
 endif; ?>
@@ -202,7 +202,7 @@ endif; ?>
             <a href="../index.php" class="text-decoration-none text-muted">&larr; Quay về trang chủ</a>
         </div>
     </div>
-    <script src="<?php echo BASE_URL; ?>assets/js/password-toggle.js?v=<?php echo @filemtime(dirname(__DIR__) . '/assets/js/password-toggle.js') ?: '1'; ?>"></script>
+    <script src="<?php echo e(BASE_URL); ?>assets/js/password-toggle.js?v=<?php echo @filemtime(dirname(__DIR__) . '/assets/js/password-toggle.js') ?: '1'; ?>"></script>
 </body>
 
 </html>

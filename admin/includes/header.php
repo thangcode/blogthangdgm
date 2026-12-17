@@ -21,7 +21,7 @@ if (!headers_sent()) {
         <?php echo SITE_NAME; ?>
     </title>
     <link rel="icon" type="image/x-icon"
-        href="<?php echo BASE_URL . get_setting('site_favicon', 'assets/images/favicon.ico'); ?>">
+        href="<?php echo e(BASE_URL . get_setting('site_favicon', 'assets/images/favicon.ico')); ?>">
 
     <!-- Google Fonts: Inter -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -648,8 +648,12 @@ catch (Exception $e) { /* Ignore sidebar error */
                     <li>
                         <hr class="dropdown-divider">
                     </li>
-                    <li><a class="dropdown-item" href="<?php echo BASE_URL; ?>admin/logout.php"><i
-                                class="bi bi-box-arrow-left me-2"></i>Đăng xuất</a></li>
+                    <li>
+                        <form method="POST" action="<?php echo e(BASE_URL); ?>admin/logout.php" class="m-0">
+                            <input type="hidden" name="csrf_token" value="<?php echo e(generate_csrf_token()); ?>">
+                            <button type="submit" class="dropdown-item"><i class="bi bi-box-arrow-left me-2"></i>Đăng xuất</button>
+                        </form>
+                    </li>
                 </ul>
             </div>
         </div>

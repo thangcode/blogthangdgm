@@ -33,8 +33,32 @@ $opts['temperature'] = 0;
 
 // Nếu có override endpoint/key, dùng llm_chat_raw để không phụ thuộc DB
 if ($ov_endpoint !== '' || $ov_key !== '') {
-    $endpoint = $ov_endpoint !== '' ? $ov_endpoint : (string) get_setting('llm_endpoint', '');
-    $api_key  = $ov_key !== '' ? $ov_key : (string) get_setting('llm_api_key', '');
+    $saved_endpoint = trim((string) get_setting('llm_endpoint', ''));
+    $endpoint = $ov_endpoint !== '' ? $ov_endpoint : $saved_endpoint;
+
+    // Chống rò rỉ khóa API đang lưu trong DB sang một endpoint tùy ý bên ngoài
+    if ($ov_endpoint !== '' && strcasecmp($ov_endpoint, $saved_endpoint) !== 0 && $ov_key === '') {
+        echo json_encode([
+            'success' => false,
+            'message' => 'Khi thử nghiệm Endpoint mới, vui lòng nhập kèm API Key tương ứng (hệ thống không gửi khóa đang lưu sang địa chỉ mới).',
+        ], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    if (function_exists('app_validate_public_outbound_url')) {
+        $urlCheck = app_validate_public_outbound_url($endpoint, [80, 443, 8080, 8443]);
+        if (empty($urlCheck['ok'])) {
+            echo json_encode([
+                'success' => false,
+                'message' => 'Endpoint không hợp lệ hoặc bị chặn: ' . ($urlCheck['error'] ?? 'SSRF protection'),
+            ], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+    }
+
+    $raw_saved_key = (string) get_setting('llm_api_key', '');
+    $saved_key = function_exists('app_decrypt') ? app_decrypt($raw_saved_key) : $raw_saved_key;
+    $api_key  = $ov_key !== '' ? $ov_key : $saved_key;
     $model    = $ov_model !== '' ? $ov_model : (string) get_setting('llm_model', 'gpt-4o-mini');
     $res = llm_chat_raw($endpoint, $api_key, $model, [
         ['role' => 'user', 'content' => 'Trả lời đúng 1 từ: OK'],

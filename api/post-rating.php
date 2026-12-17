@@ -45,13 +45,14 @@ $comment = mb_substr(strip_tags($comment), 0, 1000, 'UTF-8');
 try {
     blog_ensure_post_ratings_schema($pdo);
 
-    $postStmt = $pdo->prepare("SELECT id FROM posts WHERE id = ? AND status = 1 LIMIT 1");
+    $postStmt = $pdo->prepare("SELECT id, slug FROM posts WHERE id = ? AND status = 1 LIMIT 1");
     $postStmt->execute([$postId]);
-    if (!$postStmt->fetch()) {
+    $postRow = $postStmt->fetch(PDO::FETCH_ASSOC);
+    if (!$postRow) {
         post_rating_json(['success' => false, 'message' => 'Bài viết không tồn tại.'], 404);
     }
 
-    $ip = function_exists('get_client_ip_address') ? get_client_ip_address() : (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+    $ip = function_exists('get_trusted_client_ip') ? get_trusted_client_ip() : (string) ($_SERVER['REMOTE_ADDR'] ?? '');
     $ua = (string) ($_SERVER['HTTP_USER_AGENT'] ?? '');
     $identityHash = blog_rating_identity_hash();
     $uaHash = hash('sha256', $ua);
@@ -91,7 +92,7 @@ try {
     ]);
 
     if (class_exists('PageCache')) {
-        PageCache::flush();
+        PageCache::invalidateContent('post', $postId, (string) ($postRow['slug'] ?? ''));
     }
 
     $summary = blog_post_rating_summary($pdo, $postId);

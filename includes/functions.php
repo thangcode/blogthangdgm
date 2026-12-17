@@ -2,6 +2,122 @@
 // includes/functions.php
 
 /**
+ * Kiểm tra giới hạn kích thước pixel ảnh trước khi giải nén vào RAM (chống Pixel Flood / Decompression Bomb OOM).
+ */
+function app_validate_image_dimensions($width, $height, int $maxDim = 10000, int $maxPixels = 36000000): bool
+{
+    $w = (int) $width;
+    $h = (int) $height;
+    if ($w <= 0 || $h <= 0 || $w > $maxDim || $h > $maxDim) {
+        return false;
+    }
+    return ($w * $h) <= $maxPixels;
+}
+
+/**
+ * Kiểm tra IP có phải địa chỉ Public thực sự không (chặn cả IPv4-mapped IPv6 như ::ffff:127.0.0.1 / ::ffff:169.254.169.254).
+ */
+function app_is_public_ip(string $ip): bool
+{
+    $ip = trim($ip);
+    if ($ip === '' || !filter_var($ip, FILTER_VALIDATE_IP)) {
+        return false;
+    }
+    $bin = @inet_pton($ip);
+    if ($bin === false) {
+        return false;
+    }
+    // Bóc tách IPv4 ẩn trong IPv6 (IPv4-mapped ::ffff:0:0/96, IPv4-compatible ::/96, NAT64 64:ff9b::/96)
+    if (strlen($bin) === 16) {
+        $prefix12 = substr($bin, 0, 12);
+        if (
+            $prefix12 === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xff\xff"
+            || $prefix12 === "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+            || $prefix12 === "\x00\x64\xff\x9b\x00\x00\x00\x00\x00\x00\x00\x00"
+        ) {
+            $v4 = @inet_ntop(substr($bin, 12, 4));
+            return is_string($v4) ? app_is_public_ip($v4) : false;
+        }
+        // Chặn thêm loopback ::1, Unique Local fc00::/7, Link-local fe80::/10, Teredo/6to4/Documentation
+        $blockedV6 = ['::1/128', 'fc00::/7', 'fe80::/10', 'ff00::/8', '2001:db8::/32', '2002::/16'];
+        if (function_exists('ip_in_cidr')) {
+            foreach ($blockedV6 as $cidr) {
+                if (ip_in_cidr($ip, $cidr)) {
+                    return false;
+                }
+            }
+        }
+    } elseif (strlen($bin) === 4 && function_exists('ip_in_cidr')) {
+        $blockedV4 = ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16', '224.0.0.0/4', '240.0.0.0/4'];
+        foreach ($blockedV4 as $cidr) {
+            if (ip_in_cidr($ip, $cidr)) {
+                return false;
+            }
+        }
+    }
+    return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+}
+
+/**
+ * Kiểm tra URL gọi ra ngoài chống SSRF (kiểm tra scheme, port, userinfo, phân giải cả A & AAAA đều phải là Public IP).
+ * @return array{ok:bool, ip?:string, host?:string, port?:int, scheme?:string, error?:string}
+ */
+function app_validate_public_outbound_url(string $url, array $allowedPorts = [80, 443]): array
+{
+    $parts = @parse_url(trim($url));
+    if (!is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
+        return ['ok' => false, 'error' => 'URL đích không hợp lệ.'];
+    }
+    $scheme = strtolower((string) $parts['scheme']);
+    if (!in_array($scheme, ['http', 'https'], true)) {
+        return ['ok' => false, 'error' => 'Chỉ hỗ trợ giao thức http hoặc https.'];
+    }
+    $port = isset($parts['port']) ? (int) $parts['port'] : ($scheme === 'https' ? 443 : 80);
+    if (!empty($allowedPorts) && !in_array($port, $allowedPorts, true)) {
+        return ['ok' => false, 'error' => 'Cổng kết nối không nằm trong danh sách cho phép.'];
+    }
+    if ($port <= 0 || $port > 65535) {
+        return ['ok' => false, 'error' => 'Cổng kết nối không hợp lệ.'];
+    }
+    if (isset($parts['user']) || isset($parts['pass'])) {
+        return ['ok' => false, 'error' => 'URL không được chứa thông tin xác thực nội tuyến.'];
+    }
+
+    $host = trim((string) $parts['host'], '[]');
+    $ips = [];
+    if (filter_var($host, FILTER_VALIDATE_IP)) {
+        $ips[] = $host;
+    } else {
+        $v4 = @gethostbynamel($host);
+        if (is_array($v4)) {
+            $ips = array_merge($ips, $v4);
+        }
+        if (function_exists('dns_get_record') && defined('DNS_AAAA')) {
+            $aaaa = @dns_get_record($host, DNS_AAAA);
+            if (is_array($aaaa)) {
+                foreach ($aaaa as $rec) {
+                    if (!empty($rec['ipv6'])) {
+                        $ips[] = $rec['ipv6'];
+                    }
+                }
+            }
+        }
+    }
+
+    $ips = array_values(array_unique(array_filter($ips)));
+    if (empty($ips)) {
+        return ['ok' => false, 'error' => 'Không phân giải được tên miền đích.'];
+    }
+    foreach ($ips as $ip) {
+        if (!app_is_public_ip((string) $ip)) {
+            return ['ok' => false, 'error' => 'Địa chỉ đích thuộc mạng nội bộ hoặc bị hạn chế (SSRF protection).'];
+        }
+    }
+
+    return ['ok' => true, 'ip' => (string) $ips[0], 'host' => $host, 'port' => $port, 'scheme' => $scheme];
+}
+
+/**
  * Secure file upload function
  */
 function upload_file($file, $target_dir, $allowed_types = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
@@ -10,8 +126,14 @@ function upload_file($file, $target_dir, $allowed_types = ['image/jpeg', 'image/
         mkdir($target_dir, 0755, true);
     }
 
-    // Check for errors
-    if ($file['error'] !== UPLOAD_ERR_OK) {
+    // Check for errors & authentic HTTP upload
+    if (!isset($file['error'], $file['tmp_name']) || $file['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])) {
+        return false;
+    }
+
+    $maxBytes = 8 * 1024 * 1024;
+    $size = isset($file['size']) ? (int) $file['size'] : (int) @filesize($file['tmp_name']);
+    if ($size <= 0 || $size > $maxBytes) {
         return false;
     }
 
@@ -19,25 +141,38 @@ function upload_file($file, $target_dir, $allowed_types = ['image/jpeg', 'image/
     $finfo = new finfo(FILEINFO_MIME_TYPE);
     $mime_type = $finfo->file($file['tmp_name']);
 
-    if (!in_array($mime_type, $allowed_types)) {
+    if (!in_array($mime_type, $allowed_types, true)) {
         return false;
     }
 
-    // Validate extension
-    $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+    $mime_to_ext = [
+        'image/jpeg' => 'jpg',
+        'image/png'  => 'png',
+        'image/gif'  => 'gif',
+        'image/webp' => 'webp',
+    ];
+    if (!isset($mime_to_ext[$mime_type])) {
+        return false;
+    }
+
+    // Validate extension & pixel bounds before GD decode
+    $orig_ext = strtolower(pathinfo((string) ($file['name'] ?? ''), PATHINFO_EXTENSION));
     $allowed_exts = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
-    if (!in_array($ext, $allowed_exts)) {
+    if (!in_array($orig_ext, $allowed_exts, true)) {
         return false;
     }
 
-    // Generate safe unique filename (ngẫu nhiên, khó đoán)
+    $img_info = @getimagesize($file['tmp_name']);
+    if ($img_info === false || !app_validate_image_dimensions($img_info[0] ?? 0, $img_info[1] ?? 0)) {
+        return false;
+    }
+
+    $ext = $mime_to_ext[$mime_type];
     $filename = 'img_' . bin2hex(random_bytes(8)) . '.' . $ext;
     $target_file = $target_dir . $filename;
 
     if (move_uploaded_file($file['tmp_name'], $target_file)) {
-        // Re-encode ảnh để loại bỏ payload có thể nhúng sau dữ liệu ảnh (defense-in-depth chống RCE).
-        // Nếu có GD mà re-encode thất bại (ảnh hỏng/đáng ngờ) -> loại bỏ file.
-        if (function_exists('imagecreatefromstring') && !sanitize_uploaded_image($target_file, $mime_type)) {
+        if (!function_exists('imagecreatefromstring') || !sanitize_uploaded_image($target_file, $mime_type)) {
             @unlink($target_file);
             return false;
         }
@@ -54,7 +189,14 @@ function upload_file($file, $target_dir, $allowed_types = ['image/jpeg', 'image/
 function sanitize_uploaded_image(string $path, string $mime): bool
 {
     $data = @file_get_contents($path);
-    if ($data === false || $data === '') {
+    if ($data === false || $data === '' || strlen($data) > 12 * 1024 * 1024) {
+        return false;
+    }
+    $info = @getimagesizefromstring($data);
+    if ($info === false || !app_validate_image_dimensions($info[0] ?? 0, $info[1] ?? 0)) {
+        return false;
+    }
+    if (!function_exists('imagecreatefromstring')) {
         return false;
     }
     $img = @imagecreatefromstring($data);
@@ -77,7 +219,7 @@ function sanitize_uploaded_image(string $path, string $mime): bool
             $ok = @imagegif($img, $path);
             break;
         case 'image/webp':
-            $ok = function_exists('imagewebp') ? @imagewebp($img, $path, 90) : true; // không có imagewebp -> giữ file gốc
+            $ok = function_exists('imagewebp') ? @imagewebp($img, $path, 90) : false;
             break;
         default:
             $ok = false;
@@ -406,9 +548,9 @@ function create_slug($string)
  */
 function is_admin_logged_in()
 {
+    global $pdo;
+
     if (isset($_SESSION['user_id'], $_SESSION['user_role']) && $_SESSION['user_role'] === 'admin') {
-        // Hết hạn do không hoạt động (idle timeout 2 giờ): hủy phiên,
-        // vẫn cho phép remember-me khôi phục bên dưới nếu người dùng đã chọn.
         $idleLimit = 7200;
         $now = time();
         $last = (int) ($_SESSION['admin_last_activity'] ?? 0);
@@ -421,6 +563,37 @@ function is_admin_logged_in()
                 $_SESSION['admin_last_activity']
             );
         } else {
+            // Đối chiếu trạng thái is_active & role thực tế trong DB (cache trong phạm vi 1 request).
+            static $verifiedAdminUid = null;
+            static $verifiedAdminOk = false;
+            $uid = (int) $_SESSION['user_id'];
+            if ($verifiedAdminUid !== $uid) {
+                $verifiedAdminUid = $uid;
+                $verifiedAdminOk = false;
+                if ($uid > 0 && isset($pdo) && $pdo instanceof PDO) {
+                    ensure_admin_security_columns($pdo);
+                    $st = $pdo->prepare("SELECT role, is_active FROM users WHERE id = ? LIMIT 1");
+                    $st->execute([$uid]);
+                    $uRow = $st->fetch(PDO::FETCH_ASSOC);
+                    if ($uRow && ($uRow['role'] ?? '') === 'admin' && (int) ($uRow['is_active'] ?? 1) === 1) {
+                        $verifiedAdminOk = true;
+                    }
+                }
+            }
+            if (!$verifiedAdminOk) {
+                if (isset($pdo) && $pdo instanceof PDO && $uid > 0) {
+                    admin_clear_remember_me($pdo, $uid);
+                }
+                unset(
+                    $_SESSION['user_id'],
+                    $_SESSION['username'],
+                    $_SESSION['full_name'],
+                    $_SESSION['user_role'],
+                    $_SESSION['admin_last_activity']
+                );
+                return false;
+            }
+
             $_SESSION['admin_last_activity'] = $now;
             return true;
         }
@@ -474,8 +647,26 @@ function can_preview_unpublished_content(): bool
     if (is_admin_logged_in()) {
         return true;
     }
+    $uid = (int) ($_SESSION['user_id'] ?? 0);
     $role = strtolower(trim((string) ($_SESSION['user_role'] ?? '')));
-    return !empty($_SESSION['user_id']) && in_array($role, ['admin', 'manager', 'editor'], true);
+    if ($uid <= 0 || !in_array($role, ['admin', 'manager', 'editor'], true)) {
+        return false;
+    }
+    $last = (int) ($_SESSION['admin_last_activity'] ?? 0);
+    if ($last > 0 && (time() - $last) > 7200) {
+        return false;
+    }
+    global $pdo;
+    if (isset($pdo) && $pdo instanceof PDO) {
+        ensure_admin_security_columns($pdo);
+        $st = $pdo->prepare("SELECT role, is_active FROM users WHERE id = ? LIMIT 1");
+        $st->execute([$uid]);
+        $uRow = $st->fetch(PDO::FETCH_ASSOC);
+        if (!$uRow || (int) ($uRow['is_active'] ?? 1) !== 1 || !in_array(strtolower((string) ($uRow['role'] ?? '')), ['admin', 'manager', 'editor'], true)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 function admin_remember_duration()
@@ -548,6 +739,15 @@ function ensure_admin_security_columns($pdo)
     }
     if (!has_table_column($pdo, 'users', 'last_login_at')) {
         $pdo->exec("ALTER TABLE users ADD COLUMN last_login_at DATETIME DEFAULT NULL");
+    }
+    if (!has_table_column($pdo, 'users', 'totp_last_counter')) {
+        $pdo->exec("ALTER TABLE users ADD COLUMN totp_last_counter BIGINT DEFAULT NULL");
+    }
+    if (!has_table_column($pdo, 'users', 'reset_token')) {
+        $pdo->exec("ALTER TABLE users ADD COLUMN reset_token VARCHAR(64) DEFAULT NULL");
+    }
+    if (!has_table_column($pdo, 'users', 'reset_token_expires')) {
+        $pdo->exec("ALTER TABLE users ADD COLUMN reset_token_expires DATETIME DEFAULT NULL");
     }
     $checked = true;
 }
@@ -837,6 +1037,7 @@ function admin_restore_from_remember_cookie($pdo)
     }
 
     ensure_admin_remember_columns($pdo);
+    ensure_admin_security_columns($pdo);
     [$selector, $validator] = explode(':', $cookieRaw, 2);
 
     if ($selector === '' || $validator === '') {
@@ -844,7 +1045,7 @@ function admin_restore_from_remember_cookie($pdo)
         return false;
     }
 
-    $stmt = $pdo->prepare("SELECT id, username, full_name, role, remember_token_hash, remember_expires_at FROM users WHERE remember_selector = ? AND role = 'admin' LIMIT 1");
+    $stmt = $pdo->prepare("SELECT id, username, full_name, role, is_active, remember_token_hash, remember_expires_at FROM users WHERE remember_selector = ? AND role = 'admin' AND is_active = 1 LIMIT 1");
     $stmt->execute([$selector]);
     $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
@@ -873,27 +1074,11 @@ function admin_restore_from_remember_cookie($pdo)
 
 function get_client_ip_address()
 {
-    $candidates = [
-        $_SERVER['HTTP_CF_CONNECTING_IP'] ?? '',
-        $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '',
-        $_SERVER['REMOTE_ADDR'] ?? '',
-    ];
-
-    foreach ($candidates as $candidate) {
-        if (!is_string($candidate) || trim($candidate) === '') {
-            continue;
-        }
-
-        $parts = explode(',', $candidate);
-        foreach ($parts as $part) {
-            $ip = trim($part);
-            if (filter_var($ip, FILTER_VALIDATE_IP)) {
-                return $ip;
-            }
-        }
+    if (function_exists('get_trusted_client_ip')) {
+        return get_trusted_client_ip();
     }
-
-    return '';
+    $remote = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+    return filter_var($remote, FILTER_VALIDATE_IP) ? $remote : '';
 }
 
 function traffic_normalize_ip_address($ipAddress)
@@ -911,15 +1096,30 @@ function traffic_normalize_ip_address($ipAddress)
  */
 function ip_in_cidr(string $ip, string $cidr): bool
 {
-    if (strpos($cidr, '/') === false) {
-        return $ip === $cidr;
+    $ip = trim($ip);
+    $cidr = trim($cidr);
+    if ($ip === '' || $cidr === '') {
+        return false;
     }
-    [$subnet, $bits] = explode('/', $cidr, 2);
-    $bits = (int) $bits;
+    if (strpos($cidr, '/') === false) {
+        $ipBin = @inet_pton($ip);
+        $cidrBin = @inet_pton($cidr);
+        return ($ipBin !== false && $cidrBin !== false && $ipBin === $cidrBin);
+    }
+    [$subnet, $bitsRaw] = explode('/', $cidr, 2);
+    $bitsRaw = trim($bitsRaw);
+    if ($bitsRaw === '' || !ctype_digit($bitsRaw)) {
+        return false;
+    }
+    $bits = (int) $bitsRaw;
     $ipBin = @inet_pton($ip);
-    $subnetBin = @inet_pton($subnet);
+    $subnetBin = @inet_pton(trim($subnet));
     if ($ipBin === false || $subnetBin === false || strlen($ipBin) !== strlen($subnetBin)) {
         return false; // khác họ địa chỉ (v4 vs v6) hoặc không hợp lệ
+    }
+    $maxBits = strlen($ipBin) * 8;
+    if ($bits < 0 || $bits > $maxBits) {
+        return false;
     }
     $bytes = intdiv($bits, 8);
     $rem = $bits % 8;
@@ -927,7 +1127,7 @@ function ip_in_cidr(string $ip, string $cidr): bool
         return false;
     }
     if ($rem > 0) {
-        $mask = chr(0xff << (8 - $rem) & 0xff);
+        $mask = chr((0xff << (8 - $rem)) & 0xff);
         if ((($ipBin[$bytes] ^ $subnetBin[$bytes]) & $mask) !== "\0") {
             return false;
         }
@@ -936,17 +1136,12 @@ function ip_in_cidr(string $ip, string $cidr): bool
 }
 
 /**
- * IP có thuộc Cloudflare hoặc proxy nội bộ tin cậy (loopback/private) không.
- * Dùng để quyết định có nên tin header CF-Connecting-IP / X-Forwarded-For hay không.
+ * Kiểm tra IP có thuộc dải proxy Cloudflare chính thức không.
  */
-function is_trusted_proxy_ip(string $ip): bool
+function is_cloudflare_proxy_ip(string $ip): bool
 {
     if ($ip === '' || !filter_var($ip, FILTER_VALIDATE_IP)) {
         return false;
-    }
-    // Loopback + private (reverse proxy chung host: nginx/apache trước PHP)
-    if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
-        return true;
     }
     static $cf = [
         '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22',
@@ -965,27 +1160,77 @@ function is_trusted_proxy_ip(string $ip): bool
 }
 
 /**
+ * IP có thuộc Cloudflare hoặc proxy nội bộ tin cậy (loopback/private) không.
+ * Dùng để quyết định có nên tin header CF-Connecting-IP / X-Forwarded-For hay không.
+ */
+function is_trusted_proxy_ip(string $ip): bool
+{
+    if ($ip === '' || !filter_var($ip, FILTER_VALIDATE_IP)) {
+        return false;
+    }
+    // Loopback + private (reverse proxy chung host: nginx/apache trước PHP)
+    if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+        return true;
+    }
+    return is_cloudflare_proxy_ip($ip);
+}
+
+/**
  * Lấy IP client một cách AN TOÀN: chỉ tin header CF-Connecting-IP / X-Forwarded-For
- * khi REMOTE_ADDR là proxy tin cậy (Cloudflare hoặc proxy nội bộ). Ngược lại dùng REMOTE_ADDR.
- * Tránh việc client trực tiếp giả mạo header để vượt rate-limit / dedup.
+ * khi REMOTE_ADDR là proxy tin cậy (Cloudflare hoặc proxy nội bộ). Duyệt X-Forwarded-For
+ * từ phải sang trái để loại bỏ các IP giả mạo do client chèn ở đầu chuỗi.
  */
 function get_trusted_client_ip(): string
 {
     $remote = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
-    if ($remote !== '' && is_trusted_proxy_ip($remote)) {
+    if ($remote === '' || !filter_var($remote, FILTER_VALIDATE_IP)) {
+        return '';
+    }
+    if (!is_trusted_proxy_ip($remote)) {
+        return $remote;
+    }
+
+    // Nếu kết nối trực tiếp từ Cloudflare -> CF-Connecting-IP là nguồn xác thực chuẩn nhất.
+    if (is_cloudflare_proxy_ip($remote)) {
         $cf = trim((string) ($_SERVER['HTTP_CF_CONNECTING_IP'] ?? ''));
         if (filter_var($cf, FILTER_VALIDATE_IP)) {
             return $cf;
         }
-        $xff = (string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? '');
-        if ($xff !== '') {
-            $first = trim(explode(',', $xff)[0]);
-            if (filter_var($first, FILTER_VALIDATE_IP)) {
-                return $first;
+    }
+
+    // Nếu qua reverse proxy nội bộ (ví dụ Nginx 127.0.0.1 -> Apache), duyệt XFF từ phải sang trái.
+    $xff = (string) ($_SERVER['HTTP_X_FORWARDED_FOR'] ?? '');
+    if ($xff !== '') {
+        $hops = array_reverse(explode(',', $xff));
+        $sawCloudflareHop = false;
+        foreach ($hops as $hopRaw) {
+            $hop = trim($hopRaw);
+            if ($hop === '' || !filter_var($hop, FILTER_VALIDATE_IP)) {
+                continue;
+            }
+            if (is_cloudflare_proxy_ip($hop)) {
+                $sawCloudflareHop = true;
+                continue;
+            }
+            if (is_trusted_proxy_ip($hop)) {
+                continue;
+            }
+            return $hop;
+        }
+        if ($sawCloudflareHop) {
+            $cf = trim((string) ($_SERVER['HTTP_CF_CONNECTING_IP'] ?? ''));
+            if (filter_var($cf, FILTER_VALIDATE_IP)) {
+                return $cf;
             }
         }
     }
-    return filter_var($remote, FILTER_VALIDATE_IP) ? $remote : '';
+
+    $realIp = trim((string) ($_SERVER['HTTP_X_REAL_IP'] ?? ''));
+    if ($realIp !== '' && filter_var($realIp, FILTER_VALIDATE_IP) && !is_trusted_proxy_ip($realIp)) {
+        return $realIp;
+    }
+
+    return $remote;
 }
 
 /**
@@ -1409,18 +1654,54 @@ function traffic_unblock_ip($pdo, $ipAddress)
     return $stmt->execute([$ipAddress]);
 }
 
+function app_request_relative_path(): string
+{
+    $rawUri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
+    $path = (string) parse_url($rawUri, PHP_URL_PATH);
+    if ($path === '') {
+        $path = (string) ($_SERVER['SCRIPT_NAME'] ?? '/');
+    }
+    $path = '/' . ltrim(str_replace('\\', '/', $path), '/');
+    if (defined('BASE_URL')) {
+        $basePath = (string) parse_url((string) BASE_URL, PHP_URL_PATH);
+        $basePath = '/' . trim(str_replace('\\', '/', $basePath), '/');
+        if ($basePath !== '/' && strpos($path, $basePath . '/') === 0) {
+            $path = substr($path, strlen($basePath));
+        }
+    }
+    return $path;
+}
+
+function app_is_internal_section_request(array $prefixes = ['/admin/']): bool
+{
+    $relPath = app_request_relative_path();
+    $scriptPath = '/' . ltrim(str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? '')), '/');
+    if (defined('BASE_URL')) {
+        $basePath = '/' . trim(str_replace('\\', '/', (string) parse_url((string) BASE_URL, PHP_URL_PATH)), '/');
+        if ($basePath !== '/' && strpos($scriptPath, $basePath . '/') === 0) {
+            $scriptPath = substr($scriptPath, strlen($basePath));
+        }
+    }
+    foreach ($prefixes as $prefix) {
+        $trimmed = rtrim($prefix, '/');
+        if (strpos($relPath, $prefix) === 0 || $relPath === $trimmed || strpos($scriptPath, $prefix) === 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 function enforce_traffic_ip_block($pdo, array $options = [])
 {
     if (!$pdo instanceof PDO || PHP_SAPI === 'cli') {
         return false;
     }
 
-    $requestUri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
-    if (!empty($options['skip_admin']) && strpos($requestUri, '/admin/') !== false) {
+    if (!empty($options['skip_admin']) && app_is_internal_section_request(['/admin/'])) {
         return false;
     }
 
-    $ipAddress = traffic_normalize_ip_address(get_client_ip_address());
+    $ipAddress = traffic_normalize_ip_address(get_trusted_client_ip());
     if ($ipAddress === '') {
         return false;
     }
@@ -1605,8 +1886,7 @@ function should_track_traffic_request()
         return false;
     }
 
-    $requestUri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
-    if (strpos($requestUri, '/admin/') !== false || strpos($requestUri, '/api/') !== false) {
+    if (app_is_internal_section_request(['/admin/', '/api/'])) {
         return false;
     }
 
@@ -1824,17 +2104,25 @@ function track_traffic_event($pdo, $eventName, $eventLabel = '', array $metadata
  */
 function secure_password($password)
 {
-    // Add security key to password before hashing for better security.
-    $salted = $password . SECURITY_KEY;
-    return password_hash($salted, PASSWORD_BCRYPT, ['cost' => 12]);
+    // Dùng HMAC-SHA256 trước khi đưa vào Bcrypt để giữ trọn độ dài mật khẩu & SECURITY_KEY (tránh giới hạn 72 byte của Bcrypt).
+    $prehashed = hash_hmac('sha256', (string) $password, (string) SECURITY_KEY);
+    return 'hmac1$' . password_hash($prehashed, PASSWORD_BCRYPT, ['cost' => 12]);
 }
 
 /**
- * Verify password with security key
+ * Verify password with security key (tương thích ngược với các hash Bcrypt cũ).
  */
 function verify_password($password, $hash)
 {
-    $salted = $password . SECURITY_KEY;
+    $hash = (string) $hash;
+    if ($hash === '') {
+        return false;
+    }
+    if (strncmp($hash, 'hmac1$', 6) === 0) {
+        $prehashed = hash_hmac('sha256', (string) $password, (string) SECURITY_KEY);
+        return password_verify($prehashed, substr($hash, 6));
+    }
+    $salted = (string) $password . SECURITY_KEY;
     return password_verify($salted, $hash);
 }
 
@@ -1843,7 +2131,7 @@ function verify_password($password, $hash)
  */
 function generate_csrf_token()
 {
-    if (empty($_SESSION['csrf_token'])) {
+    if (empty($_SESSION['csrf_token']) || !is_string($_SESSION['csrf_token'])) {
         $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
     }
     return $_SESSION['csrf_token'];
@@ -1854,7 +2142,13 @@ function generate_csrf_token()
  */
 function verify_csrf_token($token)
 {
-    return isset($_SESSION['csrf_token']) && hash_equals($_SESSION['csrf_token'], $token);
+    if (!is_string($token) || $token === '') {
+        return false;
+    }
+    return isset($_SESSION['csrf_token'])
+        && is_string($_SESSION['csrf_token'])
+        && $_SESSION['csrf_token'] !== ''
+        && hash_equals($_SESSION['csrf_token'], $token);
 }
 
 /**
@@ -1867,13 +2161,13 @@ function get_request_csrf_token()
     }
 
     $token = $_POST['csrf_token'] ?? '';
-    if ($token !== '') {
-        return (string) $token;
+    if (is_string($token) && $token !== '') {
+        return $token;
     }
 
     $headerToken = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
-    if ($headerToken !== '') {
-        return (string) $headerToken;
+    if (is_string($headerToken) && $headerToken !== '') {
+        return $headerToken;
     }
 
     return '';
@@ -2181,6 +2475,48 @@ function is_safe_media_path($relative_path)
     }
     return strpos($relative_path, 'assets/uploads/media/') === 0;
 }
+
+/**
+ * Xác thực đường dẫn file upload nội bộ an toàn trước khi unlink() (chống Path Traversal xóa file hệ thống).
+ * Trả về đường dẫn tuyệt đối đã qua realpath() nằm gọn trong assets/uploads/ hoặc uploads/, hoặc null nếu không hợp lệ.
+ */
+function app_safe_deletable_upload_path($relative_path): ?string
+{
+    if (!is_string($relative_path)) {
+        return null;
+    }
+    $rel = trim(str_replace('\\', '/', $relative_path));
+    $rel = ltrim($rel, '/');
+    if ($rel === '' || strpos($rel, '..') !== false || strpos($rel, "\0") !== false || preg_match('#^(https?:)?//#i', $rel)) {
+        return null;
+    }
+    $baseName = strtolower(basename($rel));
+    if (in_array($baseName, ['.htaccess', '.gitkeep', 'index.html', 'index.php'], true)) {
+        return null;
+    }
+    $root = defined('ROOT_PATH') ? rtrim(ROOT_PATH, '/\\') : dirname(__DIR__);
+    $rootReal = realpath($root);
+    if (!$rootReal) {
+        return null;
+    }
+    $abs = realpath($rootReal . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $rel));
+    if (!$abs || !is_file($abs)) {
+        return null;
+    }
+    $allowedRoots = [
+        realpath($rootReal . DIRECTORY_SEPARATOR . 'assets' . DIRECTORY_SEPARATOR . 'uploads'),
+        realpath($rootReal . DIRECTORY_SEPARATOR . 'uploads'),
+    ];
+    foreach ($allowedRoots as $allowed) {
+        if ($allowed) {
+            $prefix = rtrim($allowed, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+            if (strpos($abs, $prefix) === 0) {
+                return $abs;
+            }
+        }
+    }
+    return null;
+}
 function site_theme_palettes(): array
 {
     return [
@@ -2281,7 +2617,8 @@ function app_local_image_path(string $image_path)
     $root = defined('ROOT_PATH') ? rtrim(ROOT_PATH, '/\\') : dirname(__DIR__);
     $full = realpath($root . DIRECTORY_SEPARATOR . str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $path));
     $root_real = realpath($root);
-    if (!$full || !$root_real || strpos($full, $root_real) !== 0 || !is_file($full)) {
+    $root_prefix = $root_real ? (rtrim($root_real, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR) : '';
+    if (!$full || $root_prefix === '' || strpos($full, $root_prefix) !== 0 || !is_file($full)) {
         return false;
     }
 
@@ -2335,7 +2672,7 @@ function app_resized_image_url(string $image_path, int $target_width, int $quali
     $source_width = (int) $info[0];
     $source_height = (int) $info[1];
     $mime = (string) ($info['mime'] ?? '');
-    if ($source_width <= 0 || $source_height <= 0) {
+    if (!app_validate_image_dimensions($source_width, $source_height)) {
         return get_image_url($image_path, 'news');
     }
 
@@ -2498,10 +2835,7 @@ function log_conversion($type, array $form_data = [], $gtm_event = '', $page_url
     try {
         ensure_conversion_logs_table($pdo);
 
-        $ip = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['REMOTE_ADDR'] ?? '';
-        if (strpos($ip, ',') !== false) {
-            $ip = trim(explode(',', $ip)[0]);
-        }
+        $ip = mb_substr(get_trusted_client_ip(), 0, 45, 'UTF-8');
 
         $ua = $_SERVER['HTTP_USER_AGENT'] ?? '';
         $url = $page_url ?: ($_SERVER['HTTP_REFERER'] ?? '');
@@ -2682,11 +3016,8 @@ function log_activity($action, $resource_type = null, $resource_id = null, $deta
     $user_id = $_SESSION['user_id'] ?? null;
     $username = $_SESSION['username'] ?? ($_SESSION['full_name'] ?? 'Guest');
 
-    // Get IP
-    $ip_address = $_SERVER['REMOTE_ADDR'] ?? '';
-    if (isset($_SERVER['HTTP_X_FORWARDED_FOR'])) {
-        $ip_address = $_SERVER['HTTP_X_FORWARDED_FOR'];
-    }
+    // Get verified client IP
+    $ip_address = mb_substr(get_trusted_client_ip(), 0, 45, 'UTF-8');
 
     $user_agent = $_SERVER['HTTP_USER_AGENT'] ?? '';
 
@@ -2727,6 +3058,18 @@ function compress_to_webp(string $src, int $quality = 82, int $max_width = 1920,
 
     if (!is_readable($src)) {
         $details['reason'] = 'source_not_readable';
+        return $src;
+    }
+
+    // Kiểm tra MIME thực & giới hạn kích thước pixel TRƯỚC khi đưa vào GD hoặc Imagick
+    $pre_info = @getimagesize($src);
+    if ($pre_info === false || !app_validate_image_dimensions($pre_info[0] ?? 0, $pre_info[1] ?? 0)) {
+        $details['reason'] = 'invalid_or_oversized_dimensions';
+        return $src;
+    }
+    $pre_mime = (string) ($pre_info['mime'] ?? '');
+    if (!in_array($pre_mime, ['image/jpeg', 'image/png', 'image/gif', 'image/webp'], true)) {
+        $details['reason'] = 'unsupported_mime';
         return $src;
     }
 
@@ -2947,7 +3290,8 @@ function delete_product_local_images($product): int
             continue;
         }
         // Chỉ xóa nếu nằm trong uploads/
-        if (strpos($abs, $uploads_root) !== 0) {
+        $uploads_prefix = rtrim($uploads_root, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+        if (strpos($abs, $uploads_prefix) !== 0) {
             continue;
         }
         $rel_to_purge[] = ltrim(str_replace('\\', '/', $p), '/');
@@ -3004,6 +3348,306 @@ function delete_product_local_images($product): int
 }
 
 /**
+ * Kiểm tra URL liên kết an toàn cho thuộc tính href/redirect (chặn javascript:, data:, vbscript:, //, /\).
+ */
+function app_is_safe_href(string $url, bool $allowRelative = true): bool
+{
+    $u = trim($url);
+    if ($u === '' || preg_match('/[\x00-\x1F\x7F]/', $u)) {
+        return false;
+    }
+    if (preg_match('#^https?://[^\s/$.?\#].[^\s]*$#i', $u)) {
+        return true;
+    }
+    if (!$allowRelative) {
+        return false;
+    }
+    if ($u[0] === '#') {
+        return true;
+    }
+    if ($u[0] === '/') {
+        return !isset($u[1]) || ($u[1] !== '/' && $u[1] !== '\\');
+    }
+    // Đường dẫn tương đối không có scheme (không chứa ':' trước dấu '/' đầu tiên và không chứa '\')
+    return strpos($u, ':') === false && strpos($u, '\\') === false;
+}
+
+/**
+ * Chống CSV / Excel Formula Injection khi xuất báo cáo CSV.
+ */
+function app_csv_safe_cell($value)
+{
+    if ($value === null || is_int($value) || is_float($value) || is_bool($value)) {
+        return $value;
+    }
+    $str = (string) $value;
+    if ($str === '' || is_numeric($str)) {
+        return $str;
+    }
+    $trimmed = ltrim($str, " \t\r\n");
+    if ($trimmed !== '' && in_array($trimmed[0], ['=', '+', '-', '@'], true)) {
+        return "'" . $str;
+    }
+    if (in_array($str[0], ["\t", "\r", "\n"], true)) {
+        return "'" . $str;
+    }
+    return $str;
+}
+
+function app_csv_safe_row(array $row): array
+{
+    $out = [];
+    foreach ($row as $k => $v) {
+        $out[$k] = app_csv_safe_cell($v);
+    }
+    return $out;
+}
+
+/**
+ * Lọc XSS theo cơ chế DOMDocument Allowlist cho nội dung bài viết / chuyên mục / AI HTML,
+ * bảo toàn 100% tiếng Việt UTF-8, cấu trúc bảng, danh sách, code block, hình ảnh và YouTube embed.
+ */
+function app_sanitize_rich_html(string $html): string
+{
+    if (trim($html) === '') {
+        return '';
+    }
+
+    if (!class_exists('DOMDocument')) {
+        // Fallback nếu môi trường thiếu ext-dom
+        $clean = preg_replace('#<(script|style|object|embed|applet|form|svg|math|meta|link|base|frame|frameset|iframe|template|noscript)\b[^>]*>.*?</\1>#is', '', $html);
+        $clean = preg_replace('#<(?:script|style|object|embed|applet|form|svg|math|input|button|textarea|select|meta|link|base|frame|frameset|iframe|template|noscript)\b[^>]*/?>#is', '', (string) $clean);
+        $clean = preg_replace('/(?:\s|\/|["\'])on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i', ' ', (string) $clean);
+        return trim((string) $clean);
+    }
+
+    $dropWithContent = [
+        'script' => true, 'style' => true, 'svg' => true, 'math' => true,
+        'object' => true, 'embed' => true, 'applet' => true, 'form' => true,
+        'input' => true, 'button' => true, 'textarea' => true, 'select' => true,
+        'option' => true, 'optgroup' => true, 'meta' => true, 'link' => true,
+        'base' => true, 'frame' => true, 'frameset' => true, 'template' => true,
+        'noscript' => true, 'head' => true, 'title' => true,
+    ];
+    $allowedTags = [
+        'p' => true, 'h1' => true, 'h2' => true, 'h3' => true, 'h4' => true, 'h5' => true, 'h6' => true,
+        'div' => true, 'span' => true, 'section' => true, 'article' => true, 'header' => true,
+        'footer' => true, 'aside' => true, 'nav' => true, 'details' => true, 'summary' => true,
+        'ul' => true, 'ol' => true, 'li' => true, 'dl' => true, 'dt' => true, 'dd' => true,
+        'table' => true, 'thead' => true, 'tbody' => true, 'tfoot' => true, 'tr' => true,
+        'th' => true, 'td' => true, 'caption' => true, 'colgroup' => true, 'col' => true,
+        'figure' => true, 'figcaption' => true, 'picture' => true, 'source' => true, 'img' => true,
+        'a' => true, 'strong' => true, 'b' => true, 'em' => true, 'i' => true, 'u' => true,
+        's' => true, 'del' => true, 'ins' => true, 'mark' => true, 'small' => true,
+        'sub' => true, 'sup' => true, 'code' => true, 'pre' => true, 'kbd' => true,
+        'samp' => true, 'var' => true, 'blockquote' => true, 'cite' => true, 'q' => true,
+        'abbr' => true, 'time' => true, 'br' => true, 'hr' => true, 'iframe' => true,
+    ];
+    $urlAttrs = [
+        'href' => true, 'src' => true, 'poster' => true, 'cite' => true,
+        'action' => true, 'formaction' => true, 'data' => true, 'xlink:href' => true,
+    ];
+    $forbiddenAttrs = [
+        'srcdoc' => true, 'formaction' => true, 'ping' => true,
+    ];
+
+    $isSafeMediaOrLinkUrl = static function (string $rawUrl, string $attrName): bool {
+        $decoded = trim(html_entity_decode($rawUrl, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $norm = preg_replace('/[\x00-\x20]+/', '', $decoded);
+        if ($norm === '' || $norm === null) {
+            return true;
+        }
+        if (preg_match('/^(?:javascript|vbscript|file):/i', $norm)) {
+            return false;
+        }
+        if (strncasecmp($norm, 'data:', 5) === 0) {
+            return ($attrName === 'src') && preg_match('#^data:image/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=\s]+$#i', $decoded) === 1;
+        }
+        if (preg_match('/^[a-z][a-z0-9+.-]*:/i', $norm)) {
+            $allowedSchemes = ($attrName === 'href') ? '/^(?:https?|mailto|tel):/i' : '/^https?:/i';
+            return preg_match($allowedSchemes, $norm) === 1;
+        }
+        return true;
+    };
+
+    // Đóng gọn thẻ <iframe> bị bỏ mở trước khi đưa vào DOMDocument để không nuốt phần nội dung bài viết phía sau
+    $htmlNormalized = (string) preg_replace('#<iframe\b((?:"[^"]*"|\'[^\']*\'|[^>"\'])*)>(?:\s*</iframe>)?#is', '<iframe$1></iframe>', $html);
+
+    $dom = new DOMDocument('1.0', 'UTF-8');
+    $prevLibxml = libxml_use_internal_errors(true);
+    $wrapped = '<!DOCTYPE html><html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"></head><body><div id="__app_sanitize_root">' . $htmlNormalized . '</div></body></html>';
+    $loaded = @$dom->loadHTML($wrapped, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD | LIBXML_NONET);
+    libxml_clear_errors();
+    libxml_use_internal_errors($prevLibxml);
+
+    if (!$loaded) {
+        return '';
+    }
+    $root = $dom->getElementById('__app_sanitize_root');
+    if (!$root) {
+        return '';
+    }
+
+    $sanitizeNode = null;
+    $sanitizeNode = static function (\DOMNode $node) use (&$sanitizeNode, $dom, $dropWithContent, $allowedTags, $urlAttrs, $forbiddenAttrs, $isSafeMediaOrLinkUrl): void {
+        $children = [];
+        foreach ($node->childNodes as $child) {
+            $children[] = $child;
+        }
+        foreach ($children as $child) {
+            if ($child->nodeType === XML_COMMENT_NODE) {
+                $node->removeChild($child);
+                continue;
+            }
+            if ($child->nodeType !== XML_ELEMENT_NODE) {
+                continue;
+            }
+            /** @var \DOMElement $el */
+            $el = $child;
+            $tag = strtolower($el->tagName);
+
+            if (!empty($dropWithContent[$tag])) {
+                $node->removeChild($el);
+                continue;
+            }
+
+            if ($tag === 'iframe') {
+                $src = trim($el->getAttribute('src'));
+                $validYt = false;
+                $ytEmbedSrc = '';
+                if (function_exists('blog_youtube_id')) {
+                    $ytId = blog_youtube_id($src);
+                    if ($ytId) {
+                        $validYt = true;
+                        $ytEmbedSrc = 'https://www.youtube.com/embed/' . $ytId;
+                    }
+                }
+                if (!$validYt && preg_match('#^https://(?:www\.)?youtube(?:-nocookie)?\.com/embed/([A-Za-z0-9_-]{11})(?:[?][^\s"\'<>]*)?$#i', $src)) {
+                    $validYt = true;
+                    $ytEmbedSrc = $src;
+                }
+                if (!$validYt) {
+                    $node->removeChild($el);
+                    continue;
+                }
+                $keepIframeAttrs = [
+                    'width' => $el->getAttribute('width') ?: '560',
+                    'height' => $el->getAttribute('height') ?: '315',
+                    'title' => $el->getAttribute('title') ?: 'YouTube video',
+                ];
+                $attrNames = [];
+                foreach ($el->attributes as $a) {
+                    $attrNames[] = $a->nodeName;
+                }
+                foreach ($attrNames as $an) {
+                    $el->removeAttribute($an);
+                }
+                $el->setAttribute('src', $ytEmbedSrc);
+                $el->setAttribute('width', preg_replace('/[^0-9%]/', '', $keepIframeAttrs['width']) ?: '560');
+                $el->setAttribute('height', preg_replace('/[^0-9%]/', '', $keepIframeAttrs['height']) ?: '315');
+                $el->setAttribute('title', $keepIframeAttrs['title']);
+                $el->setAttribute('frameborder', '0');
+                $el->setAttribute('loading', 'lazy');
+                $el->setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share');
+                $el->setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+                $el->setAttribute('allowfullscreen', 'allowfullscreen');
+                // Xóa mọi child node bên trong iframe
+                while ($el->firstChild) {
+                    $el->removeChild($el->firstChild);
+                }
+                continue;
+            }
+
+            if (empty($allowedTags[$tag])) {
+                // Giữ lại text/con hợp lệ bên trong rồi bỏ thẻ lạ
+                $sanitizeNode($el);
+                while ($el->firstChild) {
+                    $node->insertBefore($el->firstChild, $el);
+                }
+                $node->removeChild($el);
+                continue;
+            }
+
+            // Lọc thuộc tính của thẻ hợp lệ
+            if ($el->hasAttributes()) {
+                $toRemove = [];
+                $toUpdate = [];
+                foreach ($el->attributes as $attr) {
+                    $aName = strtolower($attr->nodeName);
+                    $aVal = (string) $attr->nodeValue;
+
+                    if (strpos($aName, 'on') === 0 || isset($forbiddenAttrs[$aName]) || strpos($aName, 'xmlns') === 0) {
+                        $toRemove[] = $attr->nodeName;
+                        continue;
+                    }
+                    if (isset($urlAttrs[$aName])) {
+                        if (!$isSafeMediaOrLinkUrl($aVal, $aName)) {
+                            if ($aName === 'href') {
+                                $toUpdate[$attr->nodeName] = '#';
+                            } else {
+                                $toRemove[] = $attr->nodeName;
+                            }
+                        }
+                        continue;
+                    }
+                    if ($aName === 'srcset') {
+                        $candidates = explode(',', $aVal);
+                        $safeCandidates = [];
+                        foreach ($candidates as $cand) {
+                            $candTrim = trim($cand);
+                            if ($candTrim === '') {
+                                continue;
+                            }
+                            $parts = preg_split('/\s+/', $candTrim, 2);
+                            if ($isSafeMediaOrLinkUrl($parts[0], 'src')) {
+                                $safeCandidates[] = $candTrim;
+                            }
+                        }
+                        if (empty($safeCandidates)) {
+                            $toRemove[] = $attr->nodeName;
+                        } else {
+                            $toUpdate[$attr->nodeName] = implode(', ', $safeCandidates);
+                        }
+                        continue;
+                    }
+                    if ($aName === 'style') {
+                        $styleNorm = preg_replace('/\/\*.*?\*\//s', '', html_entity_decode($aVal, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+                        $styleCompact = preg_replace('/[\x00-\x20]+/', '', (string) $styleNorm);
+                        if (preg_match('/(?:expression\s*\(|javascript:|vbscript:|data:text|-moz-binding|behavior\s*:|@import)/i', (string) $styleCompact)) {
+                            $toRemove[] = $attr->nodeName;
+                        }
+                        continue;
+                    }
+                }
+                foreach ($toRemove as $rn) {
+                    $el->removeAttribute($rn);
+                }
+                foreach ($toUpdate as $un => $uv) {
+                    $el->setAttribute($un, $uv);
+                }
+            }
+
+            if ($tag === 'a' && strtolower($el->getAttribute('target')) === '_blank') {
+                $rel = strtolower($el->getAttribute('rel'));
+                if (strpos($rel, 'noopener') === false) {
+                    $el->setAttribute('rel', trim($rel . ' noopener noreferrer'));
+                }
+            }
+
+            $sanitizeNode($el);
+        }
+    };
+
+    $sanitizeNode($root);
+
+    $out = '';
+    foreach ($root->childNodes as $child) {
+        $out .= $dom->saveHTML($child);
+    }
+    return trim($out);
+}
+
+/**
  * Trả về thẻ <script> JSON-LD từ mảng dữ liệu schema (dùng inline trong body).
  */
 function jsonld_script($data): string
@@ -3012,7 +3656,7 @@ function jsonld_script($data): string
         return '';
     }
     return "\n<script type=\"application/ld+json\">"
-        . json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+        . json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG)
         . "</script>\n";
 }
 

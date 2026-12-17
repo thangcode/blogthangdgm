@@ -83,7 +83,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $post_url = postUrl($slug, true);
             $success = 'Thêm bài viết thành công! <a href="' . e($post_url) . '" target="_blank" class="alert-link ms-2"><i class="bi bi-box-arrow-up-right me-1"></i>Xem bài viết</a>';
         } catch (PDOException $e) {
-            $error = 'Lỗi: ' . $e->getMessage();
+            error_log('Post add error: ' . $e->getMessage());
+            $error = 'Lỗi cơ sở dữ liệu khi thêm bài viết. Vui lòng kiểm tra lại tiêu đề/slug.';
         }
     }
 }

@@ -102,6 +102,13 @@ class PageCache
         if (!empty($_SESSION['user_id'])) {
             return true;
         }
+        // Chỉ cache request GET hợp lệ trên đúng tên miền được cấp phép.
+        if (strtoupper((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'GET') {
+            return true;
+        }
+        if (function_exists('check_system_integrity') && !check_system_integrity()) {
+            return true;
+        }
 
         return false;
     }
@@ -180,6 +187,20 @@ class PageCache
     }
 
     /**
+     * Hủy capture cho request hiện tại (dùng cho trang 404 hoặc số trang vượt quá total_pages để tránh rác đĩa).
+     */
+    public static function cancel(): void
+    {
+        if (self::$currentKey === null) {
+            return;
+        }
+        if (ob_get_level() > 0) {
+            @ob_end_flush();
+        }
+        self::$currentKey = null;
+    }
+
+    /**
      * Lưu output đã capture vào file cache, rồi flush ra browser.
      * Gọi ở cuối trang (trước </html>).
      */
@@ -190,6 +211,12 @@ class PageCache
         }
 
         $html = ob_get_clean();
+        $status = http_response_code();
+        if (is_int($status) && $status >= 400) {
+            echo $html;
+            self::$currentKey = null;
+            return;
+        }
 
         // Đảm bảo thư mục cache tồn tại và được bảo vệ
         self::ensureGuard();

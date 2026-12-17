@@ -44,8 +44,25 @@ if ($filter === 'today') {
 } elseif ($filter === '30days') {
     $start_date = date('Y-m-d', strtotime('-29 days'));
 } elseif ($filter === 'custom') {
-    $start_date = $_GET['start_date'] ?? date('Y-m-d', strtotime('-29 days'));
-    $end_date = $_GET['end_date'] ?? date('Y-m-d');
+    $raw_start = trim((string) ($_GET['start_date'] ?? ''));
+    $raw_end = trim((string) ($_GET['end_date'] ?? ''));
+    $start_ts = (preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw_start)) ? strtotime($raw_start) : false;
+    $end_ts = (preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw_end)) ? strtotime($raw_end) : false;
+    if ($start_ts === false) {
+        $start_ts = strtotime('-29 days');
+    }
+    if ($end_ts === false) {
+        $end_ts = time();
+    }
+    if ($start_ts > $end_ts) {
+        [$start_ts, $end_ts] = [$end_ts, $start_ts];
+    }
+    // Giới hạn khoảng thời gian tối đa 366 ngày để chống treo CPU/RAM
+    if (($end_ts - $start_ts) > 366 * 86400) {
+        $start_ts = $end_ts - 366 * 86400;
+    }
+    $start_date = date('Y-m-d', $start_ts);
+    $end_date = date('Y-m-d', $end_ts);
 } else {
     $start_date = date('Y-m-d', strtotime('-29 days'));
     $filter = '30days';

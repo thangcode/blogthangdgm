@@ -14,13 +14,15 @@ $error = '';
 $success = false;
 $user = null;
 
-if (empty($token)) {
+if (empty($token) || !preg_match('/^[a-f0-9]{64}$/i', $token)) {
     $error = 'Link không hợp lệ.';
 }
 else {
     try {
-        $stmt = $pdo->prepare("SELECT id, username, full_name FROM users WHERE reset_token = ? AND reset_token_expires > NOW() AND role = 'admin'");
-        $stmt->execute([$token]);
+        ensure_admin_security_columns($pdo);
+        $tokenHash = hash('sha256', strtolower($token));
+        $stmt = $pdo->prepare("SELECT id, username, full_name FROM users WHERE reset_token = ? AND reset_token_expires > NOW() AND role = 'admin' AND is_active = 1");
+        $stmt->execute([$tokenHash]);
         $user = $stmt->fetch();
 
         if (!$user) {
@@ -53,6 +55,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $user) {
                 $hashed = secure_password($password);
                 $pdo->prepare("UPDATE users SET password = ?, reset_token = NULL, reset_token_expires = NULL WHERE id = ?")
                     ->execute([$hashed, $user['id']]);
+                admin_clear_remember_me($pdo, (int) $user['id']);
+                admin_account_clear($pdo, (string) $user['username']);
 
                 if (function_exists('log_activity')) {
                     log_activity('update', 'user', $user['id'], 'Đặt lại mật khẩu qua link reset');
@@ -79,7 +83,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $user) {
     </title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css">
-    <link rel="stylesheet" href="<?php echo BASE_URL; ?>assets/css/fonts.css">
+    <link rel="stylesheet" href="<?php echo e(BASE_URL); ?>assets/css/fonts.css">
     <style>
         body{font-family:'Montserrat',sans-serif;}
         body {
@@ -210,7 +214,7 @@ else: ?>
 endif; ?>
         </div>
     </div>
-    <script src="<?php echo BASE_URL; ?>assets/js/password-toggle.js?v=<?php echo @filemtime(dirname(__DIR__) . '/assets/js/password-toggle.js') ?: '1'; ?>"></script>
+    <script src="<?php echo e(BASE_URL); ?>assets/js/password-toggle.js?v=<?php echo @filemtime(dirname(__DIR__) . '/assets/js/password-toggle.js') ?: '1'; ?>"></script>
 </body>
 
 </html>

@@ -56,7 +56,11 @@ $browser = function_exists('traffic_detect_browser') ? traffic_detect_browser($u
 $deviceType = function_exists('traffic_detect_device_type') ? traffic_detect_device_type($ua) : 'unknown';
 $osName = function_exists('traffic_detect_os') ? traffic_detect_os($ua) : 'Other';
 $device = mb_substr($deviceType . ' / ' . $osName, 0, 60, 'UTF-8');
-$sourceUrl = mb_substr(trim((string) ($_POST['source_url'] ?? ($_SERVER['HTTP_REFERER'] ?? ''))), 0, 255, 'UTF-8');
+$rawSourceUrl = trim((string) ($_POST['source_url'] ?? ($_SERVER['HTTP_REFERER'] ?? '')));
+if ($rawSourceUrl !== '' && !(function_exists('app_is_safe_href') ? app_is_safe_href($rawSourceUrl) : (bool) preg_match('#^(https?://|/(?!/))#i', $rawSourceUrl))) {
+    $rawSourceUrl = '';
+}
+$sourceUrl = mb_substr($rawSourceUrl, 0, 255, 'UTF-8');
 
 // Rate limit: tối đa 5 yêu cầu / IP / 10 phút
 try {

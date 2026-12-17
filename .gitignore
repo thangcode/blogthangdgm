@@ -12,6 +12,11 @@ config.php
 # 3. User Uploads (Managed per environment)
 /assets/uploads/*
 !/assets/uploads/.gitkeep
+!/assets/uploads/.htaccess
+!/assets/uploads/documents/
+/assets/uploads/documents/*
+!/assets/uploads/documents/.htaccess
+!/assets/uploads/documents/.gitkeep
 
 # 4. OS/System Junk
 .DS_Store
@@ -55,7 +60,7 @@ tmp_check_db.php
 tmp_check_tables.php
 
 # 12. Server-specific (modified by admin panel)
-.htaccess
+/.htaccess
 
 !/api/.htaccess
 

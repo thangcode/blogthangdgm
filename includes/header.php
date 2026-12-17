@@ -448,8 +448,8 @@ if (!isset($seo)) {
     $favicon_types = ['ico' => 'image/x-icon', 'png' => 'image/png', 'svg' => 'image/svg+xml', 'jpg' => 'image/jpeg', 'gif' => 'image/gif'];
     $favicon_type = $favicon_types[$favicon_ext] ?? 'image/x-icon';
     ?>
-    <link rel="icon" href="<?php echo $favicon_url; ?>" type="<?php echo $favicon_type; ?>">
-    <link rel="apple-touch-icon" href="<?php echo $favicon_url; ?>">
+    <link rel="icon" href="<?php echo e($favicon_url); ?>" type="<?php echo e($favicon_type); ?>">
+    <link rel="apple-touch-icon" href="<?php echo e($favicon_url); ?>">
 
     <!-- SEO Meta Tags -->
     <?php echo $seo->render(); ?>
@@ -484,10 +484,10 @@ if (!isset($seo)) {
             $lcp_mobile = !empty($lcp_banner['mobile_image_path']) ? app_resized_image_url((string) $lcp_banner['mobile_image_path'], 768) : null;
     ?>
     <?php if ($lcp_mobile): ?>
-    <link rel="preload" as="image" href="<?php echo $lcp_mobile; ?>" media="(max-width: 768px)">
-    <link rel="preload" as="image" href="<?php echo $lcp_desktop; ?>" media="(min-width: 769px)">
+    <link rel="preload" as="image" href="<?php echo e($lcp_mobile); ?>" media="(max-width: 768px)">
+    <link rel="preload" as="image" href="<?php echo e($lcp_desktop); ?>" media="(min-width: 769px)">
     <?php else: ?>
-    <link rel="preload" as="image" href="<?php echo $lcp_desktop; ?>">
+    <link rel="preload" as="image" href="<?php echo e($lcp_desktop); ?>">
     <?php endif; ?>
     <?php 
         endif;
@@ -496,8 +496,8 @@ if (!isset($seo)) {
 
     <!-- CDN preconnect (giảm latency DNS + TLS cho Bootstrap) -->
     <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-    <link rel="preload" href="<?php echo BASE_URL; ?>assets/fonts/montserrat/montserrat-vietnamese.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="preload" href="<?php echo BASE_URL; ?>assets/fonts/montserrat/montserrat-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="<?php echo e(BASE_URL); ?>assets/fonts/montserrat/montserrat-vietnamese.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="<?php echo e(BASE_URL); ?>assets/fonts/montserrat/montserrat-latin.woff2" as="font" type="font/woff2" crossorigin>
     <!-- Bootstrap CSS async; critical.css giu layout dau trang -->
     <link rel="preload" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" as="style" crossorigin onload="this.onload=null;this.rel='stylesheet'">
     <noscript><link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet"></noscript>
@@ -535,8 +535,8 @@ if (!isset($seo)) {
     <style id="site-theme-vars">
         :root { <?php echo site_theme_css_vars(); ?> }
     </style>
-    <script>window.BASE_URL = '<?php echo BASE_URL; ?>'; const BASE_URL = window.BASE_URL;</script>
-    <link rel="alternate" type="application/rss+xml" title="<?php echo e(get_setting('site_name', 'Blog')); ?> &raquo; RSS Feed" href="<?php echo BASE_URL; ?>feed">
+    <script>window.BASE_URL = <?php echo json_encode((string) BASE_URL, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG); ?>; const BASE_URL = window.BASE_URL;</script>
+    <link rel="alternate" type="application/rss+xml" title="<?php echo e(get_setting('site_name', 'Blog')); ?> &raquo; RSS Feed" href="<?php echo e(BASE_URL); ?>feed">
     <script src="<?php echo asset_url('assets/js/app.js'); ?>" defer></script>
     <?php if ($custom_script_header): ?>
         <!-- Custom Header Scripts (Delayed for PageSpeed) -->
@@ -744,12 +744,15 @@ if (!isset($seo)) {
                         <i class="bi bi-person-circle" style="font-size:14px;"></i>
                         <span class="wp-adminbar-text"><?php echo e($_SESSION['username'] ?? 'Admin'); ?></span>
                     </span>
-                    <a href="<?php echo BASE_URL; ?>admin/logout.php" title="Đăng xuất"
-                        style="color:#c3c4c7;text-decoration:none;padding:0 8px;height:32px;display:flex;align-items:center;gap:5px;transition:color .1s,background .1s;"
-                        onmouseover="this.style.color='#d63638';this.style.background='#32373c'"
-                        onmouseout="this.style.color='#c3c4c7';this.style.background='transparent'">
-                        <i class="bi bi-box-arrow-right" style="font-size:13px;"></i>
-                    </a>
+                    <form method="POST" action="<?php echo e(BASE_URL); ?>admin/logout.php" style="margin:0;display:inline-flex;">
+                        <input type="hidden" name="csrf_token" value="<?php echo e(generate_csrf_token()); ?>">
+                        <button type="submit" title="Đăng xuất"
+                            style="background:transparent;border:0;color:#c3c4c7;text-decoration:none;padding:0 8px;height:32px;display:flex;align-items:center;gap:5px;transition:color .1s,background .1s;cursor:pointer;"
+                            onmouseover="this.style.color='#d63638';this.style.background='#32373c'"
+                            onmouseout="this.style.color='#c3c4c7';this.style.background='transparent'">
+                            <i class="bi bi-box-arrow-right" style="font-size:13px;"></i>
+                        </button>
+                    </form>
                 </div>
             </div>
         </div>
@@ -864,7 +867,7 @@ if (!isset($seo)) {
                     regItem.addEventListener('mouseenter', function () {
                         if (isLoaded) return;
 
-                        fetch('<?php echo BASE_URL; ?>admin/ajax/get_recent_registrations.php')
+                        fetch(<?php echo json_encode((string) BASE_URL . 'admin/ajax/get_recent_registrations.php', JSON_UNESCAPED_SLASHES | JSON_HEX_TAG); ?>)
                             .then(response => response.json())
                             .then(result => {
                                 if (result.success && result.data) {

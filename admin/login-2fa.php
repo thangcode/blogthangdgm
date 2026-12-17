@@ -23,32 +23,35 @@ $stmt = $pdo->prepare("SELECT id, username, full_name, role, totp_secret, totp_e
 $stmt->execute([$pendingId]);
 $user = $stmt->fetch();
 
-if (!$user || empty($user['totp_enabled']) || empty($user['totp_secret'])) {
-    unset($_SESSION['pending_2fa_user_id'], $_SESSION['pending_2fa_remember'], $_SESSION['pending_2fa_time']);
+if (!$user || (int) ($user['is_active'] ?? 1) !== 1 || empty($user['totp_enabled']) || empty($user['totp_secret'])) {
+    unset($_SESSION['pending_2fa_user_id'], $_SESSION['pending_2fa_remember'], $_SESSION['pending_2fa_time'], $_SESSION['pending_2fa_attempts']);
     redirect('login.php');
 }
 
 $error = '';
-$ip = get_client_ip_address();
+$ip = get_trusted_client_ip();
 $loginWindow = 900;
 $loginMaxAttempts = 5;
 $rate = admin_login_rate_limit_status($pdo, $ip, $loginWindow, $loginMaxAttempts);
+$acctRate = admin_account_rate_limit_status($pdo, (string) $user['username'], $loginWindow, $loginMaxAttempts);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!verify_csrf_token($_POST['csrf_token'] ?? '')) {
         $error = 'Phiên làm việc hết hạn. Vui lòng thử lại.';
-    } elseif (!empty($rate['blocked'])) {
-        $remaining = max(1, (int) ceil(((int) ($rate['remaining_seconds'] ?? 0)) / 60));
+    } elseif (!empty($rate['blocked']) || !empty($acctRate['blocked'])) {
+        $remSec = max((int) ($rate['remaining_seconds'] ?? 0), (int) ($acctRate['remaining_seconds'] ?? 0));
+        $remaining = max(1, (int) ceil($remSec / 60));
         $error = "Bạn đã nhập sai quá nhiều lần. Vui lòng thử lại sau {$remaining} phút.";
     } else {
         $code = preg_replace('/\D/', '', (string) ($_POST['code'] ?? ''));
-        if (totp_verify((string) $user['totp_secret'], $code, 1)) {
+        if (totp_verify_once($pdo, (int) $user['id'], (string) $user['totp_secret'], $code, 1)) {
             // 2FA OK → hoàn tất đăng nhập.
             $rememberMe = !empty($_SESSION['pending_2fa_remember']);
-            unset($_SESSION['pending_2fa_user_id'], $_SESSION['pending_2fa_remember'], $_SESSION['pending_2fa_time']);
+            unset($_SESSION['pending_2fa_user_id'], $_SESSION['pending_2fa_remember'], $_SESSION['pending_2fa_time'], $_SESSION['pending_2fa_attempts']);
             session_regenerate_id(true);
             admin_set_login_session($user);
             admin_clear_login_attempts($pdo, $ip);
+            admin_account_clear($pdo, (string) $user['username']);
             $pdo->prepare("UPDATE users SET last_login_at = NOW() WHERE id = ?")->execute([(int) $user['id']]);
             admin_clear_remember_me($pdo, (int) $user['id']);
             if ($rememberMe) {
@@ -59,13 +62,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             redirect('index.php');
         } else {
+            $_SESSION['pending_2fa_attempts'] = (int) ($_SESSION['pending_2fa_attempts'] ?? 0) + 1;
             admin_record_failed_login_attempt($pdo, $ip, (string) $user['username'], $loginWindow, $loginMaxAttempts);
+            admin_account_record_failed($pdo, (string) $user['username'], $loginWindow, $loginMaxAttempts);
+            if ($_SESSION['pending_2fa_attempts'] >= $loginMaxAttempts) {
+                unset($_SESSION['pending_2fa_user_id'], $_SESSION['pending_2fa_remember'], $_SESSION['pending_2fa_time'], $_SESSION['pending_2fa_attempts']);
+                redirect('login.php');
+            }
             $rate = admin_login_rate_limit_status($pdo, $ip, $loginWindow, $loginMaxAttempts);
-            if (!empty($rate['blocked'])) {
-                $remaining = max(1, (int) ceil(((int) ($rate['remaining_seconds'] ?? 0)) / 60));
+            $acctRate = admin_account_rate_limit_status($pdo, (string) $user['username'], $loginWindow, $loginMaxAttempts);
+            if (!empty($rate['blocked']) || !empty($acctRate['blocked'])) {
+                $remSec = max((int) ($rate['remaining_seconds'] ?? 0), (int) ($acctRate['remaining_seconds'] ?? 0));
+                $remaining = max(1, (int) ceil($remSec / 60));
                 $error = "Bạn đã nhập sai quá nhiều lần. Vui lòng thử lại sau {$remaining} phút.";
             } else {
-                $error = 'Mã xác thực không đúng. Vui lòng thử lại.';
+                $error = 'Mã xác thực không đúng hoặc đã được sử dụng. Vui lòng thử lại.';
             }
         }
     }
@@ -80,7 +91,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <title>Xác thực 2 lớp - <?php echo SITE_NAME; ?></title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
-    <link href="<?php echo BASE_URL; ?>assets/css/fonts.css" rel="stylesheet">
+    <link href="<?php echo e(BASE_URL); ?>assets/css/fonts.css" rel="stylesheet">
     <style>
         body {
             background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%);

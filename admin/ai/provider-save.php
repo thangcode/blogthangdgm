@@ -25,6 +25,13 @@ if ($name === '' || $endpoint === '') {
     echo json_encode(['success' => false, 'message' => 'Vui lòng nhập tên và endpoint.'], JSON_UNESCAPED_UNICODE);
     exit;
 }
+if (function_exists('app_validate_public_outbound_url')) {
+    $urlCheck = app_validate_public_outbound_url($endpoint, [80, 443, 8080, 8443]);
+    if (empty($urlCheck['ok'])) {
+        echo json_encode(['success' => false, 'message' => 'Endpoint không hợp lệ hoặc bị chặn: ' . ($urlCheck['error'] ?? 'SSRF protection')], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+}
 if (!in_array($api_type, ['openai', 'anthropic'], true)) { $api_type = 'openai'; }
 
 try {

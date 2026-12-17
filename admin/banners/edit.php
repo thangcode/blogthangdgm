@@ -46,12 +46,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $mobile_image_path = $banner['mobile_image_path'];
     }
 
-    // Validate paths (security check)
-    if (!empty($image_path) && strpos($image_path, 'assets/') !== 0) {
+    // Validate paths & link scheme (security check)
+    if ($link_url !== '' && !preg_match('#^(https?://|/(?!/)|\#)#i', $link_url)) {
+        $error = 'Link liên kết chỉ chấp nhận http://, https:// hoặc đường dẫn nội bộ /...';
+    }
+    if (!empty($image_path) && (strpos($image_path, 'assets/uploads/') !== 0 || strpos($image_path, '..') !== false || strpos($image_path, "\0") !== false)) {
         $error = 'Đường dẫn ảnh không hợp lệ.';
         $image_path = $banner['image_path'];
     }
-    if (!empty($mobile_image_path) && strpos($mobile_image_path, 'assets/') !== 0) {
+    if (!empty($mobile_image_path) && (strpos($mobile_image_path, 'assets/uploads/') !== 0 || strpos($mobile_image_path, '..') !== false || strpos($mobile_image_path, "\0") !== false)) {
         $mobile_image_path = $banner['mobile_image_path'];
     }
 
@@ -66,7 +69,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             header("Location: index.php");
             exit;
         } catch (PDOException $e) {
-            $error = "Lỗi database: " . $e->getMessage();
+            error_log('Banner edit error: ' . $e->getMessage());
+            $error = "Lỗi cơ sở dữ liệu khi cập nhật banner.";
         }
     }
 }

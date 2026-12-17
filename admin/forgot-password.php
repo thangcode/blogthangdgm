@@ -13,48 +13,61 @@ if (is_admin_logged_in()) {
 $error = '';
 $success = '';
 
-// --- RATE LIMITING: tối đa 3 lần/giờ theo IP ---
-$ip = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['REMOTE_ADDR'] ?? '';
-if (strpos($ip, ',') !== false) {
-    $ip = trim(explode(',', $ip)[0]);
-}
-$rateKey = 'forgot_pw_' . md5($ip);
-$coolKey = 'forgot_pw_cool_' . md5($ip);
+// --- RATE LIMITING (lưu trong DB thay vì session để không bị lách khi bỏ cookie): tối đa 3 lần/giờ theo IP ---
+ensure_admin_security_columns($pdo);
+ensure_admin_login_rate_limit_table($pdo);
+
+$ip = get_trusted_client_ip();
+$fpwIpKey = 'fpw:' . ($ip !== '' ? $ip : 'unknown');
 $now = time();
 $maxTries = 3;
 $window = 3600; // 1 giờ
 $cooldown = 60; // ít nhất 60 giây giữa 2 lần
 
-// Khởi tạo counter trong session
-if (!isset($_SESSION[$rateKey])) {
-    $_SESSION[$rateKey] = ['count' => 0, 'reset_at' => $now + $window];
-}
-// Reset nếu hết window
-if ($now >= $_SESSION[$rateKey]['reset_at']) {
-    $_SESSION[$rateKey] = ['count' => 0, 'reset_at' => $now + $window];
-}
-
 $rateLimited = false;
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    // Cooldown check
-    if (isset($_SESSION[$coolKey]) && ($now - $_SESSION[$coolKey]) < $cooldown) {
-        $error = 'Vui lòng chờ ' . ($cooldown - ($now - $_SESSION[$coolKey])) . ' giây trước khi thử lại.';
+    if (!verify_csrf_token($_POST['csrf_token'] ?? '')) {
+        $error = 'Phiên làm việc hết hạn. Vui lòng tải lại trang và thử lại.';
         $rateLimited = true;
-    }
-    // Max attempts check
-    elseif ($_SESSION[$rateKey]['count'] >= $maxTries) {
-        $remaining = ceil(($_SESSION[$rateKey]['reset_at'] - $now) / 60);
-        $error = "Quá nhiều yêu cầu. Vui lòng thử lại sau {$remaining} phút.";
-        $rateLimited = true;
-    }
-    else {
-        $_SESSION[$rateKey]['count']++;
-        $_SESSION[$coolKey] = $now;
+    } else {
+        $stmtRl = $pdo->prepare("SELECT attempts, window_started_at, last_attempt_at, locked_until FROM admin_login_attempts WHERE ip_address = ? LIMIT 1");
+        $stmtRl->execute([$fpwIpKey]);
+        $rlRow = $stmtRl->fetch(PDO::FETCH_ASSOC);
+
+        $lastAttemptTs = $rlRow ? (int) strtotime((string) ($rlRow['last_attempt_at'] ?? '')) : 0;
+        $lockedUntilTs = $rlRow ? (int) strtotime((string) ($rlRow['locked_until'] ?? '')) : 0;
+        $windowStartTs = $rlRow ? (int) strtotime((string) ($rlRow['window_started_at'] ?? '')) : 0;
+        $attempts = ($rlRow && $windowStartTs > 0 && ($now - $windowStartTs) < $window) ? (int) ($rlRow['attempts'] ?? 0) : 0;
+
+        if ($lastAttemptTs > 0 && ($now - $lastAttemptTs) < $cooldown) {
+            $error = 'Vui lòng chờ ' . ($cooldown - ($now - $lastAttemptTs)) . ' giây trước khi thử lại.';
+            $rateLimited = true;
+        } elseif ($lockedUntilTs > $now || $attempts >= $maxTries) {
+            $remSec = $lockedUntilTs > $now ? ($lockedUntilTs - $now) : max(60, $window - ($now - $windowStartTs));
+            $remaining = (int) ceil($remSec / 60);
+            $error = "Quá nhiều yêu cầu. Vui lòng thử lại sau {$remaining} phút.";
+            $rateLimited = true;
+        } else {
+            $newAttempts = $attempts + 1;
+            $winStartStr = ($attempts > 0 && $windowStartTs > 0) ? date('Y-m-d H:i:s', $windowStartTs) : date('Y-m-d H:i:s', $now);
+            $nowStr = date('Y-m-d H:i:s', $now);
+            $lockStr = ($newAttempts >= $maxTries) ? date('Y-m-d H:i:s', $now + $window) : null;
+            $pdo->prepare(
+                "INSERT INTO admin_login_attempts (ip_address, username_last, attempts, window_started_at, last_attempt_at, locked_until)
+                 VALUES (?, ?, ?, ?, ?, ?)
+                 ON DUPLICATE KEY UPDATE
+                    username_last = VALUES(username_last),
+                    attempts = VALUES(attempts),
+                    window_started_at = VALUES(window_started_at),
+                    last_attempt_at = VALUES(last_attempt_at),
+                    locked_until = VALUES(locked_until)"
+            )->execute([$fpwIpKey, trim((string) ($_POST['username'] ?? '')), $newAttempts, $winStartStr, $nowStr, $lockStr]);
+        }
     }
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$rateLimited) {
-    if (!verify_csrf_token($_POST['csrf_token'] ?? '')) {
+    if (false) {
         $error = 'Phiên làm việc hết hạn. Vui lòng tải lại trang và thử lại.';
     } else {
 
@@ -65,26 +78,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$rateLimited) {
     }
     else {
         try {
-            // Ensure reset token columns exist
-            $pdo->exec("ALTER TABLE users 
-                ADD COLUMN IF NOT EXISTS reset_token VARCHAR(64) DEFAULT NULL,
-                ADD COLUMN IF NOT EXISTS reset_token_expires DATETIME DEFAULT NULL");
-        }
-        catch (PDOException $e) { /* ignore if columns exist */
-        }
-
-        try {
-            $stmt = $pdo->prepare("SELECT id, email, full_name FROM users WHERE username = ? AND role = 'admin'");
+            $stmt = $pdo->prepare("SELECT id, email, full_name FROM users WHERE username = ? AND role = 'admin' AND is_active = 1");
             $stmt->execute([$username]);
             $user = $stmt->fetch();
 
             if ($user) {
-                // Generate secure token
+                // Generate secure token (chỉ lưu bản băm SHA-256 trong DB)
                 $token = bin2hex(random_bytes(32));
+                $tokenHash = hash('sha256', $token);
                 $expires = date('Y-m-d H:i:s', time() + 3600); // 1 hour
 
                 $pdo->prepare("UPDATE users SET reset_token = ?, reset_token_expires = ? WHERE id = ?")
-                    ->execute([$token, $expires, $user['id']]);
+                    ->execute([$tokenHash, $expires, $user['id']]);
 
                 $resetLink = BASE_URL . 'admin/reset-password.php?token=' . $token;
 
@@ -111,7 +116,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$rateLimited) {
   </td></tr>
 </table></body></html>';
 
-                    $result = send_smtp_email($subject, $html, '', $user['email'], $user['full_name'] ?? $username);
+                    $result = send_smtp_email($subject, $html, '', $user['email'], $user['full_name'] ?? $username, ['no_admin_cc' => true]);
                     $emailSent = $result['success'];
                 }
 
@@ -141,7 +146,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$rateLimited) {
     </title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css">
-    <link rel="stylesheet" href="<?php echo BASE_URL; ?>assets/css/fonts.css">
+    <link rel="stylesheet" href="<?php echo e(BASE_URL); ?>assets/css/fonts.css">
     <style>
         body{font-family:'Montserrat',sans-serif;}
         body {
@@ -178,7 +183,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$rateLimited) {
         <div class="card-body p-4">
             <?php if ($error): ?>
             <div class="alert alert-danger"><i class="bi bi-exclamation-triangle me-2"></i>
-                <?php echo $error; ?>
+                <?php echo e($error); ?>
             </div>
             <?php
 endif; ?>

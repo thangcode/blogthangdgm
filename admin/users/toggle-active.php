@@ -41,7 +41,12 @@ try {
         }
     }
 
-    $pdo->prepare("UPDATE users SET is_active = ? WHERE id = ?")->execute([$new, $id]);
+    if ($new === 0) {
+        ensure_admin_remember_columns($pdo);
+        $pdo->prepare("UPDATE users SET is_active = 0, remember_selector = NULL, remember_token_hash = NULL, remember_expires_at = NULL, reset_token = NULL, reset_token_expires = NULL WHERE id = ?")->execute([$id]);
+    } else {
+        $pdo->prepare("UPDATE users SET is_active = 1 WHERE id = ?")->execute([$id]);
+    }
     if (function_exists('log_activity')) {
         log_activity('update', 'user', $id, ($new ? 'Mở khóa' : 'Khóa') . ' tài khoản: ' . $u['username']);
     }

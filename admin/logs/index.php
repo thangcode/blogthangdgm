@@ -5,11 +5,7 @@ require_once '../../config/database.php';
 require_once '../../includes/functions.php';
 
 $current_page = 'logs';
-// Ensure admin login (this is usually handled in header, but good to check session)
-if (!isset($_SESSION['user_id'])) {
-    header("Location: ../login.php");
-    exit;
-}
+require_admin_login();
 
 require_once '../includes/header.php';
 

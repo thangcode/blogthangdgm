@@ -4,9 +4,9 @@ session_start();
 require_once '../../config/database.php';
 require_once '../../includes/functions.php';
 
+require_admin_login();
 $current_page = 'users';
 ensure_admin_security_columns($pdo);
-require_once '../includes/header.php';
 
 $id = (int)($_GET['id'] ?? 0);
 $error = '';
@@ -27,7 +27,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     // Tắt/đặt lại 2FA cho tài khoản này (dùng để khôi phục khi chủ tài khoản mất thiết bị).
     if (($_POST['action'] ?? '') === 'disable_2fa') {
-        $pdo->prepare("UPDATE users SET totp_secret = NULL, totp_enabled = 0 WHERE id = ?")->execute([$id]);
+        $pdo->prepare("UPDATE users SET totp_secret = NULL, totp_enabled = 0, totp_last_counter = NULL WHERE id = ?")->execute([$id]);
         if (function_exists('log_activity')) {
             log_activity('update', 'user', $id, 'Tắt 2FA cho admin: ' . $user['username']);
         }
@@ -44,8 +44,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (empty($full_name)) {
         $error = 'Vui lòng nhập Họ và tên.';
     }
-    elseif (!empty($password) && strlen($password) < 6) {
-        $error = 'Mật khẩu mới phải có ít nhất 6 ký tự.';
+    elseif ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        $error = 'Địa chỉ email không hợp lệ.';
+    }
+    elseif (!empty($password) && (strlen($password) < 8 || !preg_match('/[A-Za-z]/', $password) || !preg_match('/[0-9]/', $password))) {
+        $error = 'Mật khẩu mới phải có ít nhất 8 ký tự, gồm cả chữ cái và chữ số.';
     }
     elseif (!empty($password) && $password !== $confirm_password) {
         $error = 'Mật khẩu xác nhận không khớp.';
@@ -55,7 +58,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $c->execute([$email, $id]);
         return (bool) $c->fetch();
     })()) {
-        $error = 'Email <strong>' . e($email) . '</strong> đã được dùng cho tài khoản khác.';
+        $error = 'Email "' . $email . '" đã được dùng cho tài khoản khác.';
     }
     else {
         try {
@@ -71,6 +74,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $params[] = $id;
 
             $pdo->prepare($sql)->execute($params);
+
+            if (!empty($password)) {
+                admin_clear_remember_me($pdo, (int) $id);
+                if ($id === (int) $_SESSION['user_id']) {
+                    session_regenerate_id(true);
+                }
+            }
 
             // Update session if editing self
             if ($id === (int)$_SESSION['user_id']) {
@@ -92,11 +102,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $user = $stmt->fetch();
         }
         catch (PDOException $e) {
-            $error = 'Lỗi: ' . $e->getMessage();
+            error_log('User edit error: ' . $e->getMessage());
+            $error = 'Lỗi cơ sở dữ liệu khi cập nhật tài khoản. Vui lòng thử lại.';
         }
     }
     } // end else (xử lý cập nhật hồ sơ)
 }
+
+require_once '../includes/header.php';
 ?>
 
 <div class="container-fluid">
@@ -116,13 +129,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <div class="card-body">
                     <?php if ($error): ?>
                     <div class="alert alert-danger">
-                        <?php echo $error; ?>
+                        <?php echo e($error); ?>
                     </div>
                     <?php
 endif; ?>
                     <?php if ($success): ?>
                     <div class="alert alert-success"><i class="bi bi-check-circle me-2"></i>
-                        <?php echo $success; ?>
+                        <?php echo e($success); ?>
                     </div>
                     <?php
 endif; ?>

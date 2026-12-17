@@ -76,9 +76,17 @@ if ($imgInfo === false || empty($imgInfo[0]) || empty($imgInfo[1])) {
     ]);
     exit;
 }
+if (function_exists('app_validate_image_dimensions') && !app_validate_image_dimensions($imgInfo[0], $imgInfo[1])) {
+    http_response_code(400);
+    echo json_encode([
+        'success' => false,
+        'message' => 'Kích thước điểm ảnh quá lớn (tối đa 10000px / 36MP).'
+    ]);
+    exit;
+}
 
 $uploadDir = ROOT_PATH . 'assets/uploads/editor/';
-if (!is_dir($uploadDir) && !mkdir($uploadDir, 0777, true)) {
+if (!is_dir($uploadDir) && !mkdir($uploadDir, 0755, true)) {
     http_response_code(500);
     echo json_encode([
         'success' => false,
@@ -107,9 +115,15 @@ if (!move_uploaded_file($file['tmp_name'], $targetPath)) {
 
 $relativePath = 'assets/uploads/editor/' . $newName;
 
-// Re-encode bằng GD để loại payload nhúng (chống RCE) nếu có thể
-if (function_exists('sanitize_uploaded_image')) {
-    @sanitize_uploaded_image($targetPath, $mime);
+// Re-encode bằng GD bắt buộc để loại payload nhúng (chống RCE)
+if (!function_exists('sanitize_uploaded_image') || !sanitize_uploaded_image($targetPath, $mime)) {
+    @unlink($targetPath);
+    http_response_code(422);
+    echo json_encode([
+        'success' => false,
+        'message' => 'Không thể xác thực hoặc làm sạch dữ liệu ảnh.'
+    ]);
+    exit;
 }
 // Đăng ký vào Thư viện Media để quản lý/tái sử dụng
 if (function_exists('register_media_file')) {

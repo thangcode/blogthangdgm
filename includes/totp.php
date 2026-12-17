@@ -78,26 +78,56 @@ if (!function_exists('totp_code_at')) {
     }
 }
 
+if (!function_exists('totp_verify_matched_counter')) {
+    /** Trả về counter chu kỳ 30s khớp với mã 6 số, hoặc null nếu không khớp. */
+    function totp_verify_matched_counter(string $secretBase32, string $code, int $window = 1): ?int
+    {
+        $code = preg_replace('/\D/', '', (string) $code);
+        if (strlen($code) !== 6) {
+            return null;
+        }
+        $secretBin = totp_base32_decode($secretBase32);
+        if ($secretBin === '') {
+            return null;
+        }
+        $counter = (int) floor(time() / 30);
+        for ($i = -$window; $i <= $window; $i++) {
+            $step = $counter + $i;
+            $candidate = str_pad((string) totp_hotp($secretBin, $step), 6, '0', STR_PAD_LEFT);
+            if (hash_equals($candidate, $code)) {
+                return $step;
+            }
+        }
+        return null;
+    }
+}
+
 if (!function_exists('totp_verify')) {
     /** Xác thực mã 6 số, cho phép lệch ±$window chu kỳ (mặc định ±1 = ±30s). */
     function totp_verify(string $secretBase32, string $code, int $window = 1): bool
     {
-        $code = preg_replace('/\D/', '', (string) $code);
-        if (strlen($code) !== 6) {
+        return totp_verify_matched_counter($secretBase32, $code, $window) !== null;
+    }
+}
+
+if (!function_exists('totp_verify_once')) {
+    /**
+     * Xác thực mã TOTP chống dùng lại (RFC 6238 §5.2): mỗi chu kỳ counter chỉ được chấp nhận đúng 1 lần cho mỗi user.
+     */
+    function totp_verify_once(PDO $pdo, int $userId, string $secretBase32, string $code, int $window = 1): bool
+    {
+        $matchedStep = totp_verify_matched_counter($secretBase32, $code, $window);
+        if ($matchedStep === null || $userId <= 0) {
             return false;
         }
-        $secretBin = totp_base32_decode($secretBase32);
-        if ($secretBin === '') {
-            return false;
+        if (function_exists('ensure_admin_security_columns')) {
+            ensure_admin_security_columns($pdo);
         }
-        $counter = (int) floor(time() / 30);
-        for ($i = -$window; $i <= $window; $i++) {
-            $candidate = str_pad((string) totp_hotp($secretBin, $counter + $i), 6, '0', STR_PAD_LEFT);
-            if (hash_equals($candidate, $code)) {
-                return true;
-            }
-        }
-        return false;
+        $upd = $pdo->prepare(
+            "UPDATE users SET totp_last_counter = ? WHERE id = ? AND (totp_last_counter IS NULL OR totp_last_counter < ?)"
+        );
+        $upd->execute([$matchedStep, $userId, $matchedStep]);
+        return $upd->rowCount() === 1;
     }
 }
 

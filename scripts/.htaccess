@@ -1,0 +1,9 @@
+# Chặn mọi truy cập web vào thư mục scripts/ (chỉ chạy qua CLI).
+# Các file ở đây là migration/seed nội bộ, một số có lệnh phá hủy (TRUNCATE).
+<IfModule mod_authz_core.c>
+    Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+</IfModule>

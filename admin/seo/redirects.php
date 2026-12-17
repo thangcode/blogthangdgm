@@ -34,29 +34,35 @@ if (isset($_POST['delete_id'])) {
         $pdo->prepare("DELETE FROM slug_redirects WHERE id = ?")->execute([$del_id]);
         $success = 'Đã xóa redirect thành công.';
     } catch (PDOException $e) {
-        $error = 'Lỗi xóa: ' . $e->getMessage();
+        error_log('Redirect delete error: ' . $e->getMessage());
+        $error = 'Lỗi cơ sở dữ liệu khi xóa redirect.';
     }
 }
 
 // --- ADD ---
 if (isset($_POST['action']) && $_POST['action'] === 'add') {
     require_valid_csrf_token();
-    $old_path = '/' . ltrim(trim($_POST['old_path'] ?? ''), '/');
+    $old_path = '/' . ltrim(trim($_POST['old_path'] ?? ''), "/\\ \t\r\n");
     $new_path = trim($_POST['new_path'] ?? '');
     if (!preg_match('/^https?:\/\//i', $new_path)) {
-        $new_path = '/' . ltrim($new_path, '/');
+        $new_path = '/' . ltrim($new_path, "/\\ \t\r\n");
     }
-    if ($old_path === '/' || $new_path === '/' || $new_path === '') {
-        $error = 'Vui lòng nhập đường dẫn hợp lệ.';
+    $valid_new = function_exists('app_is_safe_href') ? app_is_safe_href($new_path) : (strpos($new_path, '\\') === false && strpos($new_path, '//') !== 0);
+    if ($old_path === '/' || $new_path === '/' || $new_path === '' || !$valid_new || preg_match('/[\x00-\x1F\x7F]/', $old_path)) {
+        $error = 'Vui lòng nhập đường dẫn hợp lệ (chỉ nhận đường dẫn nội bộ /... hoặc http/https hợp lệ).';
     } elseif ($old_path === $new_path) {
         $error = 'Đường dẫn cũ và mới không được giống nhau.';
     } else {
         try {
             $pdo->prepare("INSERT INTO slug_redirects (old_path, new_path, entity_type, entity_id)
                            VALUES (?, ?, 'custom', 0)")->execute([$old_path, $new_path]);
+            if (function_exists('log_activity')) {
+                log_activity('create', 'redirect', (int) $pdo->lastInsertId(), $old_path . ' -> ' . $new_path);
+            }
             $success = 'Đã thêm redirect thành công.';
         } catch (PDOException $e) {
-            $error = 'Lỗi thêm: ' . $e->getMessage();
+            error_log('Redirect add error: ' . $e->getMessage());
+            $error = 'Lỗi cơ sở dữ liệu khi thêm redirect.';
         }
     }
 }
@@ -65,21 +71,26 @@ if (isset($_POST['action']) && $_POST['action'] === 'add') {
 if (isset($_POST['action']) && $_POST['action'] === 'edit') {
     require_valid_csrf_token();
     $edit_id  = (int) $_POST['edit_id'];
-    $old_path = '/' . ltrim(trim($_POST['old_path'] ?? ''), '/');
+    $old_path = '/' . ltrim(trim($_POST['old_path'] ?? ''), "/\\ \t\r\n");
     $new_path = trim($_POST['new_path'] ?? '');
     if (!preg_match('/^https?:\/\//i', $new_path)) {
-        $new_path = '/' . ltrim($new_path, '/');
+        $new_path = '/' . ltrim($new_path, "/\\ \t\r\n");
     }
-    if ($old_path === '/' || $new_path === '/' || $new_path === '') {
-        $error = 'Vui lòng nhập đường dẫn hợp lệ.';
+    $valid_new = function_exists('app_is_safe_href') ? app_is_safe_href($new_path) : (strpos($new_path, '\\') === false && strpos($new_path, '//') !== 0);
+    if ($old_path === '/' || $new_path === '/' || $new_path === '' || !$valid_new || preg_match('/[\x00-\x1F\x7F]/', $old_path)) {
+        $error = 'Vui lòng nhập đường dẫn hợp lệ (chỉ nhận đường dẫn nội bộ /... hoặc http/https hợp lệ).';
     } elseif ($old_path === $new_path) {
         $error = 'Đường dẫn cũ và mới không được giống nhau.';
     } else {
         try {
             $pdo->prepare("UPDATE slug_redirects SET old_path=?, new_path=? WHERE id=?")->execute([$old_path, $new_path, $edit_id]);
+            if (function_exists('log_activity')) {
+                log_activity('update', 'redirect', $edit_id, $old_path . ' -> ' . $new_path);
+            }
             $success = 'Đã cập nhật redirect thành công.';
         } catch (PDOException $e) {
-            $error = 'Lỗi cập nhật: ' . $e->getMessage();
+            error_log('Redirect edit error: ' . $e->getMessage());
+            $error = 'Lỗi cơ sở dữ liệu khi cập nhật redirect.';
         }
     }
 }

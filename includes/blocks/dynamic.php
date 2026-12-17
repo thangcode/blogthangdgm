@@ -147,7 +147,7 @@ if ($db_card === 'slide'): ?>
     </div>
 <?php endif;
 
-if ($db_showMore && $db_moreUrl !== ''): ?>
+if ($db_showMore && $db_moreUrl !== '' && (!function_exists('app_is_safe_href') || app_is_safe_href((string) $db_moreUrl))): ?>
     <div class="text-center mt-4"><a href="<?php echo e($db_moreUrl); ?>" class="btn btn-outline-primary rounded-pill px-4"><?php echo e($db_moreText); ?> <i class="bi bi-arrow-right ms-1"></i></a></div>
 <?php endif;
 $inner = ob_get_clean();

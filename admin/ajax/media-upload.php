@@ -58,7 +58,7 @@ $allowed_mime = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 $max_size = 8 * 1024 * 1024; // 8MB/file
 $upload_root = ROOT_PATH . 'assets/uploads/media/';
 
-if (!is_dir($upload_root) && !mkdir($upload_root, 0777, true)) {
+if (!is_dir($upload_root) && !mkdir($upload_root, 0755, true)) {
     http_response_code(500);
     echo json_encode(['success' => false, 'message' => 'Không thể tạo thư mục upload.']);
     exit;
@@ -66,7 +66,7 @@ if (!is_dir($upload_root) && !mkdir($upload_root, 0777, true)) {
 
 $year_month = date('Y/m');
 $target_dir = $upload_root . $year_month . '/';
-if (!is_dir($target_dir) && !mkdir($target_dir, 0777, true)) {
+if (!is_dir($target_dir) && !mkdir($target_dir, 0755, true)) {
     http_response_code(500);
     echo json_encode(['success' => false, 'message' => 'Không thể tạo thư mục theo tháng.']);
     exit;
@@ -124,6 +124,10 @@ for ($i = 0; $i < count($names); $i++) {
     $img_info = @getimagesize($tmp_path);
     if ($img_info === false || empty($img_info[0]) || empty($img_info[1])) {
         $failed[] = ['name' => $original_name, 'message' => 'Nội dung file không phải ảnh hợp lệ.'];
+        continue;
+    }
+    if (function_exists('app_validate_image_dimensions') && !app_validate_image_dimensions($img_info[0], $img_info[1])) {
+        $failed[] = ['name' => $original_name, 'message' => 'Kích thước điểm ảnh quá lớn (tối đa 10000px / 36MP).'];
         continue;
     }
 
@@ -201,6 +205,15 @@ for ($i = 0; $i < count($names); $i++) {
             $conversion_reason = (string) ($convert_details['reason'] ?? 'unknown');
             $conversion_error = (string) ($convert_details['error'] ?? '');
         }
+    }
+
+    if (!$conversion_converted) {
+        if (!function_exists('sanitize_uploaded_image') || !sanitize_uploaded_image($target_path, $mime)) {
+            @unlink($target_path);
+            $failed[] = ['name' => $original_name, 'message' => 'Không thể xác thực/làm sạch dữ liệu ảnh.'];
+            continue;
+        }
+        $size = (int) filesize($target_path);
     }
 
     $hash = hash_file('sha256', $target_path);

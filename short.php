@@ -1,6 +1,7 @@
 <?php
 // short.php - Handle Short Link Redirects
 require_once 'config/database.php';
+require_once 'includes/functions.php';
 
 $slug = $_GET['slug'] ?? '';
 if (empty($slug)) {
@@ -20,22 +21,22 @@ try {
         exit;
     }
 
-    // Build target URL with UTM parameters if they exist
-    $target_url = $link['target_url'];
+    // Build target URL with UTM parameters if they exist (chỉ cho phép http/https)
+    $target_url = trim((string) ($link['target_url'] ?? ''));
     $parsed_url = parse_url($target_url);
+    $scheme = strtolower((string) ($parsed_url['scheme'] ?? ''));
+    if (!is_array($parsed_url) || empty($parsed_url['host']) || !in_array($scheme, ['http', 'https'], true)) {
+        http_response_code(404);
+        require '404.php';
+        exit;
+    }
     $query_params = [];
     
     if (isset($parsed_url['query'])) {
         parse_str($parsed_url['query'], $query_params);
     }
-    
-    if (!empty($link['utm_source'])) $query_params['utm_source'] = $link['utm_source'];
-    if (!empty($link['utm_medium'])) $query_params['utm_medium'] = $link['utm_medium'];
-    if (!empty($link['utm_campaign'])) $query_params['utm_campaign'] = $link['utm_campaign'];
-    if (!empty($link['utm_term'])) $query_params['utm_term'] = $link['utm_term'];
-    if (!empty($link['utm_content'])) $query_params['utm_content'] = $link['utm_content'];
 
-    // Parameter forwarding (pass incoming GET vars excluding 'slug' to target)
+    // Parameter forwarding trước, sau đó áp UTM cấu hình của short link để không bị khách ghi đè
     if (!empty($link['parameter_forwarding']) && $link['parameter_forwarding'] == 1) {
         foreach ($_GET as $key => $val) {
             if ($key !== 'slug') {
@@ -43,6 +44,12 @@ try {
             }
         }
     }
+    
+    if (!empty($link['utm_source'])) $query_params['utm_source'] = $link['utm_source'];
+    if (!empty($link['utm_medium'])) $query_params['utm_medium'] = $link['utm_medium'];
+    if (!empty($link['utm_campaign'])) $query_params['utm_campaign'] = $link['utm_campaign'];
+    if (!empty($link['utm_term'])) $query_params['utm_term'] = $link['utm_term'];
+    if (!empty($link['utm_content'])) $query_params['utm_content'] = $link['utm_content'];
 
     if (!empty($query_params)) {
         $query_string = http_build_query($query_params);
@@ -55,7 +62,7 @@ try {
 
     // Tracking
     if (!empty($link['is_tracking_enabled']) && $link['is_tracking_enabled'] == 1) {
-        $ip_address = $_SERVER['HTTP_CLIENT_IP'] ?? $_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['REMOTE_ADDR'] ?? '';
+        $ip_address = function_exists('get_trusted_client_ip') ? get_trusted_client_ip() : ($_SERVER['REMOTE_ADDR'] ?? '');
         $user_agent = $_SERVER['HTTP_USER_AGENT'] ?? '';
         $referrer = $_SERVER['HTTP_REFERER'] ?? '';
         

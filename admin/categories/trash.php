@@ -3,6 +3,8 @@ session_start();
 require_once '../../config/database.php';
 require_once '../../includes/functions.php';
 
+require_admin_login();
+
 if (!has_table_column($pdo, 'categories', 'deleted_at')) {
     try {
         $pdo->exec("ALTER TABLE categories ADD COLUMN deleted_at DATETIME NULL DEFAULT NULL AFTER status");
@@ -19,6 +21,7 @@ if (!has_table_column($pdo, 'categories', 'deleted_by')) {
 }
 
 if (isset($_POST['restore_id'])) {
+    require_valid_csrf_token();
     $id = (int) ($_POST['restore_id'] ?? 0);
     try {
         $stmt = $pdo->prepare("SELECT name FROM categories WHERE id = ? AND deleted_at IS NOT NULL");
@@ -40,11 +43,13 @@ if (isset($_POST['restore_id'])) {
     } catch (RuntimeException $e) {
         $error = $e->getMessage();
     } catch (PDOException $e) {
-        $error = 'Lỗi khi khôi phục: ' . $e->getMessage();
+        error_log('Category restore error: ' . $e->getMessage());
+        $error = 'Lỗi cơ sở dữ liệu khi khôi phục danh mục.';
     }
 }
 
 if (isset($_POST['force_delete_id'])) {
+    require_valid_csrf_token();
     $id = (int) ($_POST['force_delete_id'] ?? 0);
     try {
         $stmt = $pdo->prepare("SELECT name FROM categories WHERE id = ? AND deleted_at IS NOT NULL");
@@ -71,7 +76,8 @@ if (isset($_POST['force_delete_id'])) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
         }
-        $error = 'Lỗi khi xóa vĩnh viễn: ' . $e->getMessage();
+        error_log('Category force delete error: ' . $e->getMessage());
+        $error = 'Lỗi cơ sở dữ liệu khi xóa vĩnh viễn danh mục.';
     }
 }
 
@@ -144,6 +150,7 @@ require_once '../includes/header.php';
                                     data-confirm-title="Khôi phục danh mục"
                                     data-confirm-ok="Khôi phục"
                                     data-confirm-class="btn-success">
+                                    <input type="hidden" name="csrf_token" value="<?php echo e(generate_csrf_token()); ?>">
                                     <input type="hidden" name="restore_id" value="<?php echo (int) $row['id']; ?>">
                                     <button type="submit" class="btn btn-sm btn-outline-success">
                                         <i class="bi bi-arrow-counterclockwise"></i> Khôi phục
@@ -154,6 +161,7 @@ require_once '../includes/header.php';
                                     data-confirm-title="Xóa vĩnh viễn"
                                     data-confirm-ok="Xóa vĩnh viễn"
                                     data-confirm-class="btn-danger">
+                                    <input type="hidden" name="csrf_token" value="<?php echo e(generate_csrf_token()); ?>">
                                     <input type="hidden" name="force_delete_id" value="<?php echo (int) $row['id']; ?>">
                                     <button type="submit" class="btn btn-sm btn-danger">
                                         <i class="bi bi-trash"></i> Xóa vĩnh viễn

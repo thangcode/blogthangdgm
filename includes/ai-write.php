@@ -222,10 +222,24 @@ if (!function_exists('ai_write_image_bytes')) {
             if ($comma === false) return null;
             $data = base64_decode(substr($imageUrl, $comma + 1), true);
             if ($data === false || strlen($data) > 8388608) return null;
-            return @getimagesizefromstring($data) !== false ? $data : null;
+            $dim = @getimagesizefromstring($data);
+            if ($dim === false) return null;
+            if (function_exists('app_validate_image_dimensions') && !app_validate_image_dimensions($dim[0] ?? 0, $dim[1] ?? 0)) return null;
+            return $data;
         }
         if (stripos($imageUrl, 'https://') !== 0 || !function_exists('curl_init')) {
             return null;
+        }
+        $pinnedResolve = null;
+        if (function_exists('app_validate_public_outbound_url')) {
+            $urlCheck = app_validate_public_outbound_url($imageUrl, [443]);
+            if (empty($urlCheck['ok'])) {
+                return null;
+            }
+            if (!empty($urlCheck['host']) && !empty($urlCheck['ip']) && !filter_var($urlCheck['host'], FILTER_VALIDATE_IP)) {
+                $ipFmt = strpos($urlCheck['ip'], ':') !== false ? '[' . $urlCheck['ip'] . ']' : $urlCheck['ip'];
+                $pinnedResolve = [$urlCheck['host'] . ':' . $urlCheck['port'] . ':' . $ipFmt];
+            }
         }
         $remaining = (int) floor(($deadline - microtime(true) - 0.25) * 1000);
         if ($remaining < 250) {
@@ -246,11 +260,14 @@ if (!function_exists('ai_write_image_bytes')) {
                     $body .= $chunk;
                     return strlen($chunk);
                 },
-            ]);
+            ] + ($pinnedResolve !== null && defined('CURLOPT_RESOLVE') ? [CURLOPT_RESOLVE => $pinnedResolve] : []));
             $ok = curl_exec($ch);
             $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            return $ok !== false && $status >= 200 && $status < 300
-                && @getimagesizefromstring($body) !== false ? $body : null;
+            if ($ok === false || $status < 200 || $status >= 300) return null;
+            $dim = @getimagesizefromstring($body);
+            if ($dim === false) return null;
+            if (function_exists('app_validate_image_dimensions') && !app_validate_image_dimensions($dim[0] ?? 0, $dim[1] ?? 0)) return null;
+            return $body;
         } finally {
             curl_close($ch);
         }
@@ -266,6 +283,7 @@ if (!function_exists('ai_write_store_image')) {
     {
         $info = @getimagesizefromstring($data);
         if (!$info) return null;
+        if (function_exists('app_validate_image_dimensions') && !app_validate_image_dimensions($info[0] ?? 0, $info[1] ?? 0)) return null;
         $ext = [
             'image/jpeg' => 'jpg', 'image/png' => 'png',
             'image/gif' => 'gif', 'image/webp' => 'webp',

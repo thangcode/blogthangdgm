@@ -76,7 +76,8 @@ if (!function_exists('agent_api_ensure_schema')) {
                 `bucket_key` VARCHAR(96) NOT NULL,
                 `bucket` BIGINT UNSIGNED NOT NULL,
                 `hits` INT UNSIGNED NOT NULL DEFAULT 0,
-                PRIMARY KEY (`bucket_key`, `bucket`)
+                PRIMARY KEY (`bucket_key`, `bucket`),
+                KEY `idx_bucket` (`bucket`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         } catch (Throwable $e) {
             error_log('agent_api_ensure_schema rate error: ' . $e->getMessage());
@@ -761,44 +762,13 @@ if (!function_exists('agent_api_sanitize_post_html')) {
             return '';
         }
 
-        // Loại bỏ hoàn toàn các thẻ nguy hiểm kèm nội dung bên trong.
-        $html = preg_replace('#<(script|style|object|embed|applet|form|svg|math|meta|link|base|frame|frameset)\b[^>]*>.*?</\1>#is', '', $html);
-        $html = preg_replace('#<(?:script|style|object|embed|applet|form|svg|math|input|button|textarea|select|meta|link|base)\b[^>]*/?>#is', '', (string) $html);
-
-        // Chỉ giữ <iframe> nếu src là YouTube embed hợp lệ.
-        $html = preg_replace_callback('#<iframe\b[^>]*>.*?</iframe>#is', static function ($m) {
-            if (preg_match('/\bsrc\s*=\s*(["\'])([^"\']+)\1/i', $m[0], $sm)) {
-                $src = trim($sm[2]);
-                if (function_exists('blog_youtube_id')) {
-                    $ytId = blog_youtube_id($src);
-                    if ($ytId && function_exists('blog_youtube_iframe')) {
-                        return blog_youtube_iframe($ytId);
-                    }
-                }
-                if (preg_match('#^https://(?:www\.)?youtube(?:-nocookie)?\.com/embed/[A-Za-z0-9_-]{11}#i', $src)) {
-                    return $m[0];
-                }
-            }
-            return '';
-        }, (string) $html);
-
-        // Gỡ bỏ mọi inline event handler on*=...
-        $html = preg_replace('/\s+on[a-z]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i', '', (string) $html);
-
-        // Chặn javascript: / vbscript: / data:text/html trong href/src (cả có ngoặc lẫn không ngoặc).
-        $html = preg_replace_callback('/\b(href|src|action|formaction|poster)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'<>`]+))/is', static function ($m) {
-            $attr = $m[1];
-            $rawVal = $m[2] ?? ($m[3] ?? ($m[4] ?? ''));
-            $val = trim(html_entity_decode((string) $rawVal, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-            $norm = preg_replace('/[\x00-\x20]+/', '', $val);
-            if (preg_match('/^(?:javascript|vbscript):/i', (string) $norm)) {
-                return $attr . '="#"';
-            }
-            if (strncasecmp((string) $norm, 'data:', 5) === 0 && !preg_match('#^data:image/(?:png|jpe?g|gif|webp);base64,#i', (string) $norm)) {
-                return $attr . '="#"';
-            }
-            return $m[0];
-        }, (string) $html);
+        if (function_exists('app_sanitize_rich_html')) {
+            $html = app_sanitize_rich_html($html);
+        } else {
+            $html = preg_replace('#<(script|style|object|embed|applet|form|svg|math|meta|link|base|frame|frameset|iframe)\b[^>]*>.*?</\1>#is', '', $html);
+            $html = preg_replace('#<(?:script|style|object|embed|applet|form|svg|math|input|button|textarea|select|meta|link|base|frame|frameset|iframe)\b[^>]*/?>#is', '', (string) $html);
+            $html = preg_replace('/(?:\s|\/|["\'])on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]+)/i', ' ', (string) $html);
+        }
 
         if (function_exists('blog_demote_headings')) {
             $html = blog_demote_headings((string) $html);
@@ -833,6 +803,9 @@ if (!function_exists('agent_api_prepare_content')) {
 if (!function_exists('agent_api_is_public_ip')) {
     function agent_api_is_public_ip(string $ip): bool
     {
+        if (function_exists('app_is_public_ip')) {
+            return app_is_public_ip($ip);
+        }
         return filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
     }
 }
@@ -927,6 +900,16 @@ if (!function_exists('agent_api_fetch_remote_image_bytes')) {
             $ssl = function_exists('app_curl_ssl_opts')
                 ? app_curl_ssl_opts()
                 : [CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2];
+            if (($ssl[CURLOPT_SSL_VERIFYPEER] ?? true) === false) {
+                $remoteAddr = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+                $isLocalDev = (PHP_SAPI === 'cli' && stripos(PHP_OS, 'WIN') === 0)
+                    || (in_array($remoteAddr, ['127.0.0.1', '::1'], true) && empty($_SERVER['HTTP_CF_CONNECTING_IP']));
+                if (!$isLocalDev) {
+                    $ssl[CURLOPT_SSL_VERIFYPEER] = true;
+                    $ssl[CURLOPT_SSL_VERIFYHOST] = 2;
+                    unset($ssl[CURLOPT_CAINFO]);
+                }
+            }
 
             curl_setopt_array($ch, $ssl);
             $opts = [
@@ -1016,6 +999,9 @@ if (!function_exists('agent_api_store_image_bytes')) {
         $imgInfo = @getimagesizefromstring($bytes);
         if ($imgInfo === false || empty($imgInfo[0]) || empty($imgInfo[1])) {
             return ['ok' => false, 'error' => 'Dữ liệu gửi lên không phải file ảnh hợp lệ.'];
+        }
+        if (function_exists('app_validate_image_dimensions') && !app_validate_image_dimensions($imgInfo[0], $imgInfo[1])) {
+            return ['ok' => false, 'error' => 'Kích thước điểm ảnh vượt quá giới hạn an toàn (tối đa 10000px / 36MP).'];
         }
 
         $mime = strtolower((string) ($imgInfo['mime'] ?? ''));

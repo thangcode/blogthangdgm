@@ -22,9 +22,10 @@ $hero_boxed = (string) get_setting('hero_width', 'full') === 'boxed';
                 <?php foreach ($banners as $index => $banner): 
                     // Optimize LCP: First banner loads eagerly, others lazy
                     $loading_attr = ($index === 0) ? 'fetchpriority="high"' : 'loading="lazy"';
+                    $safe_banner_link = !empty($banner['link_url']) && (function_exists('app_is_safe_href') ? app_is_safe_href((string) $banner['link_url']) : true);
                 ?>
                     <div class="swiper-slide">
-                        <?php if (!empty($banner['link_url'])): ?>
+                        <?php if ($safe_banner_link): ?>
                             <a href="<?php echo e($banner['link_url']); ?>" class="d-block w-100">
                         <?php else: ?>
                             <div class="d-block w-100">
@@ -52,7 +53,7 @@ $hero_boxed = (string) get_setting('hero_width', 'full') === 'boxed';
                             <img src="<?php echo e($desktop_src); ?>" srcset="<?php echo $desktop_srcset; ?>" sizes="100vw" alt="<?php echo e($banner['title']); ?>" class="img-fluid w-100" width="1920" height="560" <?php echo $loading_attr; ?> decoding="async">
                         <?php endif; ?>
 
-                        <?php if (!empty($banner['link_url'])): ?>
+                        <?php if ($safe_banner_link): ?>
                             </a>
                         <?php else: ?>
                             </div>

@@ -45,6 +45,7 @@ if (!has_table_column($pdo, 'categories', 'og_image')) {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    require_valid_csrf_token();
     $name = trim($_POST['name'] ?? '');
     $description = trim($_POST['description'] ?? '');
     $content = $_POST['content'] ?? '';
@@ -99,7 +100,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 exit;
             }
         } catch (PDOException $e) {
-            $error = 'Lỗi hệ thống: ' . $e->getMessage();
+            error_log('Category add error: ' . $e->getMessage()); $error = 'Lỗi hệ thống khi lưu danh mục.';
         }
     }
 }
@@ -132,13 +133,14 @@ $seo_data = [
             <div class="card shadow-sm">
                 <div class="card-body">
                     <?php if ($error): ?>
-                        <div class="alert alert-danger"><?php echo $error; ?></div>
+                        <div class="alert alert-danger"><?php echo e($error); ?></div>
                     <?php endif; ?>
                     <?php if ($success): ?>
-                        <div class="alert alert-success"><?php echo $success; ?></div>
+                        <div class="alert alert-success"><?php echo e($success); ?></div>
                     <?php endif; ?>
 
                     <form method="POST" action="">
+                        <input type="hidden" name="csrf_token" value="<?php echo e(generate_csrf_token()); ?>">
                         <div class="mb-3">
                             <label for="name" class="form-label">Tên danh mục <span class="text-danger">*</span></label>
                             <input type="text" class="form-control" id="name" name="name"

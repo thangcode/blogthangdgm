@@ -48,7 +48,7 @@ $render_one = function (array $b, bool $eager) use ($ad_slot) {
 
     $link = trim((string) ($b['link_url'] ?? ''));
     $id   = (int) ($b['id'] ?? 0);
-    if ($link === '' || $link === '#') {
+    if ($link === '' || $link === '#' || (function_exists('app_is_safe_href') && !app_is_safe_href($link))) {
         return '<div class="ss-spot__link">' . $picture . '</div>';
     }
     $is_external = (bool) preg_match('#^https?://#i', $link);

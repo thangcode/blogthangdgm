@@ -8,12 +8,12 @@ require_admin_login();
 
 $current_page = 'banners';
 
-// Handle Action
-$action = $_GET['action'] ?? $_POST['action'] ?? '';
-$id = (int)($_GET['id'] ?? $_POST['id'] ?? 0);
-$csrfToken = $_POST['csrf_token'] ?? $_GET['csrf_token'] ?? '';
+// Handle Action (POST only to avoid leaking session CSRF token in GET URLs)
+$action = $_POST['action'] ?? '';
+$id = (int)($_POST['id'] ?? 0);
+$csrfToken = $_POST['csrf_token'] ?? '';
 
-if ($action === 'toggle_status' && $id > 0) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'toggle_status' && $id > 0) {
     if (!verify_csrf_token($csrfToken)) {
         $_SESSION['error'] = 'Invalid security token.';
         header("Location: index.php");
@@ -24,14 +24,10 @@ if ($action === 'toggle_status' && $id > 0) {
         $stmt->execute([$id]);
         $_SESSION['success'] = "Đã thay đổi trạng thái banner.";
     } catch (PDOException $e) {
-        $_SESSION['error'] = "Lỗi: " . $e->getMessage();
+        error_log('Banner toggle error: ' . $e->getMessage());
+        $_SESSION['error'] = "Lỗi cơ sở dữ liệu khi đổi trạng thái.";
     }
     header("Location: index.php");
-    exit;
-}
-
-if ($action === 'delete' && $id > 0) {
-    header("Location: delete.php?id=$id&csrf_token=" . urlencode($csrfToken));
     exit;
 }
 
@@ -42,7 +38,8 @@ try {
     $banners = $stmt->fetchAll();
 } catch (PDOException $e) {
     $banners = [];
-    $error = "Lỗi tải dữ liệu: " . $e->getMessage();
+    error_log('Banner list error: ' . $e->getMessage());
+    $error = "Lỗi tải dữ liệu banner.";
 }
 
 require_once '../includes/header.php';
@@ -61,7 +58,7 @@ require_once '../includes/header.php';
 <?php if (isset($_SESSION['success'])): ?>
     <div class="alert alert-success alert-dismissible fade show" role="alert">
         <i class="bi bi-check-circle me-2"></i>
-        <?php echo $_SESSION['success'];
+        <?php echo e($_SESSION['success']);
         unset($_SESSION['success']); ?>
         <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
     </div>
@@ -70,7 +67,7 @@ require_once '../includes/header.php';
 <?php if (isset($_SESSION['error'])): ?>
     <div class="alert alert-danger alert-dismissible fade show" role="alert">
         <i class="bi bi-exclamation-triangle me-2"></i>
-        <?php echo $_SESSION['error'];
+        <?php echo e($_SESSION['error']);
         unset($_SESSION['error']); ?>
         <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
     </div>
@@ -79,7 +76,7 @@ require_once '../includes/header.php';
 <?php if (isset($error)): ?>
     <div class="alert alert-danger">
         <i class="bi bi-exclamation-triangle me-2"></i>
-        <?php echo $error; ?>
+        <?php echo e($error); ?>
     </div>
 <?php endif; ?>
 
@@ -118,7 +115,7 @@ require_once '../includes/header.php';
                                         <?php 
                                             $banner_src = (strpos($banner['image_path'], 'http') === 0 || strpos($banner['image_path'], '//') === 0) ? $banner['image_path'] : BASE_URL . $banner['image_path'];
                                         ?>
-                                        <img src="<?php echo $banner_src; ?>" class="img-thumbnail"
+                                        <img src="<?php echo e($banner_src); ?>" class="img-thumbnail"
                                             style="height: 60px; object-fit: cover;" alt="Banner">
                                     <?php else: ?>
                                         <span class="text-muted fst-italic">Không có ảnh</span>
@@ -140,24 +137,34 @@ require_once '../includes/header.php';
                                     </span>
                                 </td>
                                 <td class="text-center">
-                                    <?php if ($banner['status'] == 1): ?>
-                                        <a href="index.php?action=toggle_status&id=<?php echo $banner['id']; ?>&csrf_token=<?php echo urlencode(generate_csrf_token()); ?>"
-                                            class="badge bg-success text-decoration-none" title="Nhấn để ẩn">Hiển thị</a>
-                                    <?php else: ?>
-                                        <a href="index.php?action=toggle_status&id=<?php echo $banner['id']; ?>&csrf_token=<?php echo urlencode(generate_csrf_token()); ?>"
-                                            class="badge bg-secondary text-decoration-none" title="Nhấn để hiện">Đang ẩn</a>
-                                    <?php endif; ?>
+                                    <form method="POST" action="index.php" class="d-inline">
+                                        <input type="hidden" name="csrf_token" value="<?php echo e(generate_csrf_token()); ?>">
+                                        <input type="hidden" name="action" value="toggle_status">
+                                        <input type="hidden" name="id" value="<?php echo (int) $banner['id']; ?>">
+                                        <?php if ($banner['status'] == 1): ?>
+                                            <button type="submit" class="badge bg-success border-0" title="Nhấn để ẩn">Hiển thị</button>
+                                        <?php else: ?>
+                                            <button type="submit" class="badge bg-secondary border-0" title="Nhấn để hiện">Đang ẩn</button>
+                                        <?php endif; ?>
+                                    </form>
                                 </td>
                                 <td class="text-center">
                                     <div class="btn-group btn-group-sm">
-                                        <a href="edit.php?id=<?php echo $banner['id']; ?>" class="btn btn-outline-primary"
+                                        <a href="edit.php?id=<?php echo (int) $banner['id']; ?>" class="btn btn-outline-primary"
                                             title="Sửa">
                                             <i class="bi bi-pencil"></i>
                                         </a>
-                                        <a href="delete.php?id=<?php echo $banner['id']; ?>&csrf_token=<?php echo urlencode(generate_csrf_token()); ?>" class="btn btn-outline-danger"
-                                            data-confirm-link="&#66;&#7841;n c&#243; ch&#7855;c ch&#7855;n mu&#7889;n x&#243;a banner n&#224;y?" data-confirm-title="X&#243;a banner" data-confirm-ok="X&#243;a ngay" data-confirm-class="btn-danger" title="Xóa">
-                                            <i class="bi bi-trash"></i>
-                                        </a>
+                                        <form method="POST" action="delete.php" class="d-inline"
+                                            data-confirm="Bạn có chắc chắn muốn xóa banner này?"
+                                            data-confirm-title="Xóa banner"
+                                            data-confirm-ok="Xóa ngay"
+                                            data-confirm-class="btn-danger">
+                                            <input type="hidden" name="csrf_token" value="<?php echo e(generate_csrf_token()); ?>">
+                                            <input type="hidden" name="id" value="<?php echo (int) $banner['id']; ?>">
+                                            <button type="submit" class="btn btn-outline-danger" title="Xóa">
+                                                <i class="bi bi-trash"></i>
+                                            </button>
+                                        </form>
                                     </div>
                                 </td>
                             </tr>

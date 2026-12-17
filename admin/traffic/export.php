@@ -87,7 +87,7 @@ fprintf($out, chr(0xEF) . chr(0xBB) . chr(0xBF));
 if (!empty($rows)) {
     fputcsv($out, array_keys($rows[0]));
     foreach ($rows as $row) {
-        fputcsv($out, $row);
+        fputcsv($out, function_exists('app_csv_safe_row') ? app_csv_safe_row($row) : $row);
     }
 } else {
     fputcsv($out, ['message']);

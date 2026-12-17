@@ -99,8 +99,58 @@ function security_fw_is_good_bot($ua)
 }
 
 /**
- * IP co nam trong whitelist (danh sach moi dong 1 IP hoac dai CIDR) khong.
+ * Xac minh bot lon hop le bang IP/FCrDNS (chi goi khi sap cham nguong auto-ban de khong ton DNS moi request).
  */
+function security_fw_is_verified_good_bot($ua, $ip)
+{
+    if (!security_fw_is_good_bot($ua)) {
+        return false;
+    }
+    $ip = trim((string) $ip);
+    if ($ip === '' || !filter_var($ip, FILTER_VALIDATE_IP)) {
+        return false;
+    }
+    if (function_exists('traffic_is_google_automation_ip') && traffic_is_google_automation_ip($ip)) {
+        return true;
+    }
+    $ptr = @gethostbyaddr($ip);
+    if (!is_string($ptr) || $ptr === '' || $ptr === $ip) {
+        return false;
+    }
+    $ptrLower = rtrim(strtolower($ptr), '.');
+    $trustedSuffixes = [
+        '.googlebot.com', '.google.com', '.googleusercontent.com',
+        '.search.msn.com', '.applebot.apple.com',
+        '.yandex.ru', '.yandex.com', '.yandex.net',
+        '.baidu.com', '.baidu.jp', '.fbsv.net', '.tfbnw.net',
+    ];
+    $matchedSuffix = false;
+    foreach ($trustedSuffixes as $suffix) {
+        if (substr($ptrLower, -strlen($suffix)) === $suffix) {
+            $matchedSuffix = true;
+            break;
+        }
+    }
+    if (!$matchedSuffix) {
+        return false;
+    }
+    $forwardIps = @gethostbynamel($ptrLower);
+    if (is_array($forwardIps) && in_array($ip, $forwardIps, true)) {
+        return true;
+    }
+    if (function_exists('dns_get_record') && strpos($ip, ':') !== false) {
+        $aaaa = @dns_get_record($ptrLower, DNS_AAAA);
+        if (is_array($aaaa)) {
+            $targetBin = @inet_pton($ip);
+            foreach ($aaaa as $rec) {
+                if (!empty($rec['ipv6']) && @inet_pton($rec['ipv6']) === $targetBin) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
 function security_fw_ip_whitelisted($ip, $whitelistText)
 {
     $ip = trim((string) $ip);
@@ -162,8 +212,10 @@ function security_fw_ensure_storage($pdo)
     $done = true;
 
     try {
-        $col = $pdo->query("SHOW COLUMNS FROM `traffic_blocked_ips` LIKE 'expires_at'")->fetch(PDO::FETCH_ASSOC);
-        if (!$col) {
+        $hasCol = function_exists('has_table_column')
+            ? has_table_column($pdo, 'traffic_blocked_ips', 'expires_at')
+            : (bool) $pdo->query("SHOW COLUMNS FROM `traffic_blocked_ips` LIKE 'expires_at'")->fetch(PDO::FETCH_ASSOC);
+        if (!$hasCol) {
             $pdo->exec("ALTER TABLE `traffic_blocked_ips` ADD COLUMN `expires_at` DATETIME NULL DEFAULT NULL");
         }
     } catch (Throwable $e) {
@@ -175,7 +227,8 @@ function security_fw_ensure_storage($pdo)
             `ip_address` VARCHAR(45) NOT NULL,
             `bucket` BIGINT UNSIGNED NOT NULL,
             `hits` INT UNSIGNED NOT NULL DEFAULT 0,
-            PRIMARY KEY (`ip_address`, `bucket`)
+            PRIMARY KEY (`ip_address`, `bucket`),
+            KEY `idx_bucket` (`bucket`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
     } catch (Throwable $e) {
         // bo qua
@@ -249,9 +302,17 @@ function security_fw_guard($pdo, array $options = [])
     if (!$pdo instanceof PDO || PHP_SAPI === 'cli') {
         return;
     }
-    $uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
-    if (!empty($options['skip_admin']) && strpos($uri, '/admin/') !== false) {
-        return;
+    if (!empty($options['skip_admin'])) {
+        if (function_exists('app_is_internal_section_request')) {
+            if (app_is_internal_section_request(['/admin/'])) {
+                return;
+            }
+        } else {
+            $pathOnly = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
+            if (strpos($pathOnly, '/admin/') === 0) {
+                return;
+            }
+        }
     }
 
     try {
@@ -260,9 +321,10 @@ function security_fw_guard($pdo, array $options = [])
             return;
         }
 
+        $rawIp = function_exists('get_trusted_client_ip') ? get_trusted_client_ip() : get_client_ip_address();
         $ip = function_exists('traffic_normalize_ip_address')
-            ? traffic_normalize_ip_address(get_client_ip_address())
-            : (string) get_client_ip_address();
+            ? traffic_normalize_ip_address($rawIp)
+            : (string) $rawIp;
         if ($ip === '') {
             return;
         }
@@ -272,15 +334,10 @@ function security_fw_guard($pdo, array $options = [])
             return;
         }
 
-        // 2) Bot lon hop le -> luon cho qua (khong chan, khong dem).
         $ua = (string) ($_SERVER['HTTP_USER_AGENT'] ?? '');
-        if (security_fw_is_good_bot($ua)) {
-            return;
-        }
-
         security_fw_ensure_storage($pdo);
 
-        // 3) Chan UA xau.
+        // 2) Chan UA xau truoc (ngan gia mao "sqlmap Googlebot").
         if (!empty($s['block_bad_ua']) && security_fw_bad_ua_match($ua, $s['bad_ua_extra'])) {
             security_fw_apply_ban($pdo, $ip, 'Bad user-agent (scanner/scraper)', (int) $s['autoban_duration']);
             if (function_exists('enforce_traffic_ip_block')) {
@@ -289,10 +346,13 @@ function security_fw_guard($pdo, array $options = [])
             return;
         }
 
-        // 4) Auto-ban khi vuot nguong request.
+        // 3) Auto-ban khi vuot nguong request (chi mien tru bot lon khi IP xac minh duoc qua CIDR/FCrDNS).
         if (!empty($s['autoban_enabled'])) {
             $hits = security_fw_rate_increment($pdo, $ip, (int) $s['autoban_window']);
             if ($hits > (int) $s['autoban_threshold']) {
+                if (security_fw_is_verified_good_bot($ua, $ip)) {
+                    return;
+                }
                 $reason = 'Auto-ban: ' . $hits . ' request / ' . $s['autoban_window'] . 's (nguong ' . $s['autoban_threshold'] . ')';
                 security_fw_apply_ban($pdo, $ip, $reason, (int) $s['autoban_duration']);
                 if (function_exists('enforce_traffic_ip_block')) {

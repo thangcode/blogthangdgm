@@ -522,7 +522,7 @@ class SEO
         // Other structured data (Product, Article, Organization)
         foreach ($this->structured_data as $data) {
             $html .= "\n    <script type=\"application/ld+json\">\n";
-            $html .= '    ' . json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+            $html .= '    ' . json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_PRETTY_PRINT);
             $html .= "\n    </script>\n";
         }
 
@@ -555,7 +555,7 @@ class SEO
 
         $html = "\n    <!-- Breadcrumb Schema -->\n";
         $html .= "    <script type=\"application/ld+json\">\n";
-        $html .= '    ' . json_encode($schema, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+        $html .= '    ' . json_encode($schema, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_PRETTY_PRINT);
         $html .= "\n    </script>\n";
 
         return $html;
@@ -566,10 +566,17 @@ class SEO
      */
     private function getCurrentUrl()
     {
-        $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-        $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
-        $uri = $_SERVER['REQUEST_URI'] ?? '/';
-        return $protocol . '://' . $host . strtok($uri, '?');
+        $base = rtrim((string) $this->site_url, '/');
+        $uriPath = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
+        $uriPath = '/' . ltrim($uriPath, '/');
+        $basePath = (string) parse_url($base, PHP_URL_PATH);
+        if ($basePath !== '' && $basePath !== '/' && strpos($uriPath, rtrim($basePath, '/') . '/') === 0) {
+            $uriPath = substr($uriPath, strlen(rtrim($basePath, '/')));
+        }
+        if ($uriPath === '/index.php' || strpos($uriPath, '/index.php/') === 0) {
+            $uriPath = '/';
+        }
+        return $base . $uriPath;
     }
 
     /**

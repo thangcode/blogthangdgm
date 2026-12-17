@@ -98,6 +98,7 @@ if (isset($_GET['created']) && (int) $_GET['created'] === 1) {
 
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    require_valid_csrf_token();
     $name = trim($_POST['name']);
     $category_id = $_POST['category_id'] ?: null;
     $price_city = str_replace(['.', ','], '', $_POST['price']);
@@ -161,13 +162,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // Main image
     $image_path = $product['image'];
     if (!empty($_POST['image'])) {
-        $image_path = $_POST['image'];
+        $cand_img = trim((string) $_POST['image']);
+        if (strpos($cand_img, '..') === false && strpos($cand_img, "\0") === false && (strpos($cand_img, 'assets/uploads/') === 0 || strpos($cand_img, 'uploads/') === 0)) {
+            $image_path = $cand_img;
+        } else {
+            $error = 'Đường dẫn ảnh sản phẩm không hợp lệ.';
+        }
     } elseif (isset($_FILES['image']) && $_FILES['image']['error'] == 0) {
         $upload_dir = ROOT_PATH . 'assets/uploads/';
         $uploaded_file = upload_file($_FILES['image'], $upload_dir);
         if ($uploaded_file) {
-            if (!empty($product['image']) && file_exists(ROOT_PATH . $product['image'])) {
-                unlink(ROOT_PATH . $product['image']);
+            $safe_old_img = app_safe_deletable_upload_path((string) ($product['image'] ?? ''));
+            if ($safe_old_img !== null) {
+                @unlink($safe_old_img);
             }
             $image_path = 'assets/uploads/' . $uploaded_file;
         }
@@ -310,6 +317,7 @@ $current_product_url_text = !empty($current_product_url)
                     <?php endif; ?>
 
                     <form method="POST" action="" enctype="multipart/form-data">
+                        <input type="hidden" name="csrf_token" value="<?php echo e(generate_csrf_token()); ?>">
                         <div class="row">
                             <div class="col-lg-8">
                                 <div class="mb-3">

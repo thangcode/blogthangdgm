@@ -74,6 +74,11 @@ if (!function_exists('llm_is_local_host')) {
             $cwd = str_replace('\\', '/', (string) getcwd());
             return stripos(PHP_OS, 'WIN') === 0 && preg_match('~/(?:xamp|xampp)/htdocs(?:/|$)~i', $cwd) === 1;
         }
+        $remote = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+        $cfIp = trim((string) ($_SERVER['HTTP_CF_CONNECTING_IP'] ?? ''));
+        if (!in_array($remote, ['127.0.0.1', '::1'], true) || $cfIp !== '') {
+            return false;
+        }
         $host = strtolower(trim((string) ($_SERVER['HTTP_HOST'] ?? '')));
         $host = preg_replace('/:\d+$/', '', $host);
         return $host === 'localhost' || $host === '127.0.0.1' || $host === '::1'
@@ -112,6 +117,17 @@ if (!function_exists('llm_http_json')) {
         if (!in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true)) {
             return llm_error('invalid_request');
         }
+        $pinnedResolve = null;
+        if (function_exists('app_validate_public_outbound_url') && !llm_is_local_host()) {
+            $ssrfCheck = app_validate_public_outbound_url($url, [80, 443, 8080, 8443]);
+            if (empty($ssrfCheck['ok'])) {
+                return llm_error('invalid_request');
+            }
+            if (!empty($ssrfCheck['host']) && !empty($ssrfCheck['ip']) && !filter_var($ssrfCheck['host'], FILTER_VALIDATE_IP)) {
+                $ipFmt = strpos($ssrfCheck['ip'], ':') !== false ? '[' . $ssrfCheck['ip'] . ']' : $ssrfCheck['ip'];
+                $pinnedResolve = [$ssrfCheck['host'] . ':' . $ssrfCheck['port'] . ':' . $ipFmt];
+            }
+        }
         $encoded = json_encode($body, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         if ($encoded === false) {
             return llm_error('invalid_request');
@@ -148,6 +164,9 @@ if (!function_exists('llm_http_json')) {
             ];
             if (defined('CURLOPT_PROTOCOLS')) {
                 $curlOpts[CURLOPT_PROTOCOLS] = CURLPROTO_HTTP | CURLPROTO_HTTPS;
+            }
+            if ($pinnedResolve !== null && defined('CURLOPT_RESOLVE')) {
+                $curlOpts[CURLOPT_RESOLVE] = $pinnedResolve;
             }
             curl_setopt_array($ch, $curlOpts);
             $ok = curl_exec($ch);
@@ -446,7 +465,8 @@ if (!function_exists('llm_chat')) {
         // Đường test override cũ: có model chuỗi + endpoint/key trong settings cũ.
         if (!empty($opts['model']) && is_string($opts['model'])) {
             $endpoint = (string) get_setting('llm_endpoint', '');
-            $api_key  = (string) get_setting('llm_api_key', '');
+            $raw_key  = (string) get_setting('llm_api_key', '');
+            $api_key  = function_exists('app_decrypt') ? app_decrypt($raw_key) : $raw_key;
             if ($endpoint !== '' && $api_key !== '') {
                 $opts['temperature'] = $opts['temperature'] ?? (float) get_setting('llm_temperature', '0.6');
                 $opts['max_tokens']  = $opts['max_tokens'] ?? (int) get_setting('llm_max_tokens', '1200');
@@ -469,7 +489,8 @@ if (!function_exists('llm_chat_legacy')) {
     function llm_chat_legacy(array $messages, array $opts = []): array
     {
         $endpoint = (string) get_setting('llm_endpoint', '');
-        $api_key  = (string) get_setting('llm_api_key', '');
+        $raw_key  = (string) get_setting('llm_api_key', '');
+        $api_key  = function_exists('app_decrypt') ? app_decrypt($raw_key) : $raw_key;
         $model    = (string) ($opts['model'] ?? get_setting('llm_model', 'gpt-4o-mini'));
         $fallback = (string) get_setting('llm_model_fallback', '');
 
@@ -879,6 +900,9 @@ if (!function_exists('ai_generate_article')) {
         $content_html = trim((string) ($parsed['content'] ?? ''));
         $content_html = preg_replace('/^```[a-z]*\s*|\s*```$/i', '', $content_html);
         $content_html = preg_replace('#<(/?)h1(\s[^>]*)?>#i', '<$1h2$2>', $content_html);
+        if (function_exists('app_sanitize_rich_html')) {
+            $content_html = app_sanitize_rich_html((string) $content_html);
+        }
         $content_html = embed_images_in_content($content_html, $images, (string) ($parsed['title'] ?? $name));
         return [
             'ok'          => true,
@@ -1176,6 +1200,9 @@ if (!function_exists('ai_rewrite_blog_post')) {
         $content = trim((string) ($parsed['content'] ?? ''));
         $content = preg_replace('/^```[a-z]*\s*|\s*```$/i', '', $content);
         $content = preg_replace('#<(/?)h1(\s[^>]*)?>#i', '<$1h2$2>', $content); // ép H1 -> H2
+        if (function_exists('app_sanitize_rich_html')) {
+            $content = app_sanitize_rich_html((string) $content);
+        }
 
         // Giữ lại video YouTube ở cuối bài nếu bài gốc có.
         if ($youtubeId !== '' && function_exists('blog_youtube_iframe')) {
@@ -1251,6 +1278,9 @@ if (!function_exists('ai_generate_topic_article')) {
         $content = trim((string) ($parsed['content'] ?? ''));
         $content = preg_replace('/^```[a-z]*\s*|\s*```$/i', '', $content);
         $content = preg_replace('#<(/?)h1(\s[^>]*)?>#i', '<$1h2$2>', (string) $content);
+        if (function_exists('app_sanitize_rich_html')) {
+            $content = app_sanitize_rich_html((string) $content);
+        }
         if ($content === '' || stripos((string) $content, '<h2') === false) {
             return [
                 'ok' => false, 'error' => llm_error('invalid_output')['error'],
@@ -1320,6 +1350,9 @@ if (!function_exists('ai_continue_topic_article')) {
         $content = is_array($parsed) ? trim((string) ($parsed['content'] ?? '')) : '';
         $content = preg_replace('/^```[a-z]*\s*|\s*```$/i', '', $content);
         $content = preg_replace('#<(/?)h1(\s[^>]*)?>#i', '<$1h2$2>', (string) $content);
+        if (function_exists('app_sanitize_rich_html')) {
+            $content = app_sanitize_rich_html((string) $content);
+        }
         if ($content === '' || stripos((string) $content, '<h2') === false) {
             return [
                 'ok' => false, 'error' => llm_error('invalid_output')['error'],

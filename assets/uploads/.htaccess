@@ -1,0 +1,24 @@
+# Bao mat thu muc upload: CHAN thuc thi moi loai script (defense-in-depth).
+# Du upload da kiem tra MIME/anh that, day la lop phong thu cuoi chong RCE.
+
+# 1) Tu choi truy cap cac file script (php, perl, python, cgi, shell, ...)
+<FilesMatch "(?i)\.(php|php3|php4|php5|php6|php7|php8|phtml|phps|pht|phar|pl|py|cgi|asp|aspx|jsp|jspx|sh|bash|exe|com|bat|cmd|htaccess|htpasswd)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order allow,deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# 2) Go bo handler/type khien Apache hieu file la script
+<IfModule mod_mime.c>
+    RemoveHandler .php .php3 .php4 .php5 .php6 .php7 .php8 .phtml .phps .pht .phar .cgi .pl .py .jsp
+    RemoveType .php .php3 .php4 .php5 .php6 .php7 .php8 .phtml .phps .pht .phar
+</IfModule>
+
+# 3) Chong sniff sai kieu noi dung
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+</IfModule>

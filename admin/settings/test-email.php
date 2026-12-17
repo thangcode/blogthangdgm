@@ -43,7 +43,7 @@ $result = send_smtp_email(
     'Email test SMTP from admin settings. Time: ' . date('Y-m-d H:i:s'),
     '',
     '',
-    ['debug' => true]
+    ['debug' => false]
 );
 
 if ($result['success']) {
@@ -57,10 +57,10 @@ if ($result['success']) {
     exit;
 }
 
+error_log('SMTP test failed (' . $host . ':' . $port . '): ' . ($result['message'] ?? 'unknown'));
 echo json_encode([
     'success' => false,
-    'message' => 'Gửi email test thất bại: ' . $result['message'],
+    'message' => 'Gửi email test thất bại. Vui lòng kiểm tra lại cấu hình SMTP Host, Port, tài khoản hoặc mật khẩu ứng dụng.',
     'target' => $targetDisplay,
-    'smtp' => $host . ':' . $port . ' (' . $secure . ')',
-    'debug' => trim((string)($result['debug'] ?? ''))
+    'smtp' => $host . ':' . $port . ' (' . $secure . ')'
 ]);

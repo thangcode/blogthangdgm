@@ -184,8 +184,7 @@ try {
     echo json_encode([
         'status' => 'success',
         'message' => 'Gửi yêu cầu thành công! Chúng tôi sẽ liên hệ sớm.',
-        'mail_sent' => (bool) $mailResult['success'],
-        'mail_error' => $mailResult['success'] ? '' : (string) ($mailResult['message'] ?? '')
+        'mail_sent' => (bool) $mailResult['success']
     ]);
 } catch (PDOException $e) {
     error_log('Contact DB Error: ' . $e->getMessage());

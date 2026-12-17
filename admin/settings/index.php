@@ -132,6 +132,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $url_prefix_changed = false;
         $appearance_changed = false;
 
+        $protected_setting_keys = [
+            'site_logo', 'site_favicon', 'preloader_logo',
+            'agent_api_enabled', 'agent_api_default_status', 'agent_api_rate_per_min',
+            'security_fw_enabled', 'security_fw_block_bad_ua', 'security_fw_autoban_enabled',
+            'security_fw_autoban_threshold', 'security_fw_autoban_window', 'security_fw_autoban_duration',
+            'security_fw_whitelist_ips', 'security_fw_bad_ua_extra',
+            'cache_version', 'smtp_pass_updated_at',
+            'last_traffic_prune_at', 'last_traffic_prune_result', 'traffic_prune_history',
+        ];
+
         foreach ($post_settings as $key => $value) {
             if (is_array($value)) {
                 continue;
@@ -139,13 +149,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $key = trim((string) $key);
             $value = trim((string) $value);
-            if ($key === '') {
+            if ($key === '' || !preg_match('/^[a-z0-9_]{1,80}$/', $key) || in_array($key, $protected_setting_keys, true)) {
                 continue;
             }
 
-            // Keep current SMTP password if admin leaves it empty.
-            if ($key === 'smtp_pass' && $value === '') {
+            // Keep current SMTP password / LLM key if admin leaves it empty, and encrypt when saving.
+            if (($key === 'smtp_pass' || $key === 'llm_api_key') && $value === '') {
                 continue;
+            }
+
+            if (in_array($key, ['url_category_prefix', 'url_post_prefix', 'url_product_prefix', 'url_service_prefix'], true)) {
+                $default_prefix = ($key === 'url_category_prefix') ? 'danh-muc' : (($key === 'url_post_prefix') ? 'tin-tuc' : 'san-pham');
+                $value = function_exists('sanitizeUrlPrefixSlug')
+                    ? sanitizeUrlPrefixSlug($value, $default_prefix)
+                    : (trim((string) preg_replace('/[^a-z0-9\-]/', '', strtolower($value)), '-') ?: $default_prefix);
+            }
+
+            if (in_array($key, ['custom_script_header', 'custom_script_body', 'custom_script_footer'], true) && $value !== '') {
+                if (function_exists('validate_public_custom_script_markup')) {
+                    $scriptErr = null;
+                    if (!validate_public_custom_script_markup($value, $scriptErr)) {
+                        throw new RuntimeException('Mã nhúng tùy chỉnh (' . $key . ') chứa cú pháp không được phép: ' . ($scriptErr ?: 'bị từ chối'));
+                    }
+                }
             }
 
             if (strpos($key, 'url_') === 0) {
@@ -161,7 +187,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
-            upsert_setting($pdo, $key, $value);
+            $store_value = (($key === 'smtp_pass' || $key === 'llm_api_key') && function_exists('app_encrypt'))
+                ? app_encrypt($value)
+                : $value;
+            upsert_setting($pdo, $key, $store_value);
 
             if ($key === 'smtp_pass') {
                 $smtp_password_updated = true;
@@ -189,7 +218,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $upload_dir = ROOT_PATH . 'assets/uploads/';
         if (!file_exists($upload_dir)) {
-            mkdir($upload_dir, 0777, true);
+            mkdir($upload_dir, 0755, true);
         }
 
         if (isset($_FILES['site_logo']) && (int) $_FILES['site_logo']['error'] === 0) {
@@ -455,7 +484,7 @@ require_once '../includes/header.php';
                                 <?php 
                                     $logo_src = (strpos($settings['site_logo'], 'http') === 0 || strpos($settings['site_logo'], '//') === 0) ? $settings['site_logo'] : BASE_URL . $settings['site_logo'];
                                 ?>
-                                <div class="mb-2"><img src="<?php echo $logo_src; ?>" height="50"
+                                <div class="mb-2"><img src="<?php echo e($logo_src); ?>" height="50"
                                         alt="Logo"></div>
                                 <?php
                             endif; ?>
@@ -467,7 +496,7 @@ require_once '../includes/header.php';
                                 <?php 
                                     $fav_src = (strpos($settings['site_favicon'], 'http') === 0 || strpos($settings['site_favicon'], '//') === 0) ? $settings['site_favicon'] : BASE_URL . $settings['site_favicon'];
                                 ?>
-                                <div class="mb-2"><img src="<?php echo $fav_src; ?>" height="32"
+                                <div class="mb-2"><img src="<?php echo e($fav_src); ?>" height="32"
                                         alt="Favicon"></div>
                                 <?php
                             endif; ?>
@@ -489,7 +518,7 @@ require_once '../includes/header.php';
                                         : '';
                                 ?>
                                 <?php if ($preloader_preview !== ''): ?>
-                                    <div class="mb-2"><img src="<?php echo $preloader_preview; ?>" height="50" alt="Loading logo"></div>
+                                    <div class="mb-2"><img src="<?php echo e($preloader_preview); ?>" height="50" alt="Loading logo"></div>
                                 <?php elseif (!empty($settings['site_logo'])): ?>
                                     <div class="form-text mb-2">Chưa có logo loading riêng, hệ thống đang dùng logo website hiện tại.</div>
                                 <?php endif; ?>

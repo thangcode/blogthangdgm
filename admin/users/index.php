@@ -127,8 +127,9 @@ endif; ?>
                                     <button type="submit" class="btn btn-sm btn-outline-success me-1" title="Mở khóa tài khoản"><i class="bi bi-unlock"></i></button>
                                 <?php endif; ?>
                             </form>
-                            <button type="button" class="btn btn-sm btn-outline-danger"
-                                onclick="confirmDelete(<?php echo $u['id']; ?>, '<?php echo e($u['username']); ?>')">
+                            <button type="button" class="btn btn-sm btn-outline-danger js-delete-user"
+                                data-user-id="<?php echo (int) $u['id']; ?>"
+                                data-username="<?php echo e($u['username']); ?>">
                                 <i class="bi bi-trash"></i>
                             </button>
                             <?php
@@ -178,6 +179,11 @@ endif; ?>
         document.getElementById('deleteUsername').textContent = username;
         new bootstrap.Modal(document.getElementById('deleteModal')).show();
     }
+    document.querySelectorAll('.js-delete-user').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            confirmDelete(btn.getAttribute('data-user-id'), btn.getAttribute('data-username'));
+        });
+    });
 </script>
 
 <?php require_once '../includes/footer.php'; ?>

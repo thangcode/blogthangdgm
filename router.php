@@ -60,7 +60,7 @@ try {
     $stmt = $pdo->prepare("SELECT new_path FROM slug_redirects WHERE old_path = ? OR old_path = ? LIMIT 1");
     $stmt->execute(['/' . $path, '/' . $path . '/']);
     $new = $stmt->fetchColumn();
-    if ($new) {
+    if (is_string($new) && $new !== '' && (function_exists('app_is_safe_href') ? app_is_safe_href($new) : (bool) preg_match('#^(https?://|/(?![/\\\\]))#i', $new))) {
         header('Location: ' . $new, true, 301);
         exit;
     }

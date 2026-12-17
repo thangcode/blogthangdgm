@@ -35,7 +35,7 @@ try {
         $redir_stmt = $pdo->prepare("SELECT new_path FROM slug_redirects WHERE old_path = ? OR old_path = ? LIMIT 1");
         $redir_stmt->execute([$log_path, rtrim($log_path, '/')]);
         $new_url = $redir_stmt->fetchColumn();
-        if ($new_url) {
+        if (is_string($new_url) && $new_url !== '' && (function_exists('app_is_safe_href') ? app_is_safe_href($new_url) : (bool) preg_match('#^(https?://|/(?![/\\\\]))#i', $new_url))) {
             header('Location: ' . $new_url, true, 301);
             exit;
         }
@@ -54,7 +54,7 @@ try {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>
-        <?php echo $page_title; ?>
+        <?php echo e($page_title); ?>
     </title>
     <!-- Bootstrap CSS -->
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">

@@ -32,8 +32,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (empty($title) || empty($target_url)) {
         $error = 'Vui lòng nhập Tiêu đề và Target URL.';
-    } elseif (!filter_var($target_url, FILTER_VALIDATE_URL)) {
-        $error = 'Target URL không đúng định dạng.';
+    } elseif (!filter_var($target_url, FILTER_VALIDATE_URL) || !preg_match('#^https?://#i', $target_url)) {
+        $error = 'Target URL không hợp lệ (chỉ chấp nhận http:// hoặc https://).';
     } else {
         if (empty($slug)) {
             $slug = uniqid('s_');

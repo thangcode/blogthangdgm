@@ -16,7 +16,8 @@ if (isset($_GET['export'])) {
     try {
         $rows = $pdo->query("SELECT dr.*, p.title FROM document_requests dr LEFT JOIN posts p ON p.id=dr.post_id ORDER BY dr.id DESC");
         foreach ($rows as $r) {
-            fputcsv($out, [$r['id'], $r['fullname'], $r['email'], $r['file_name'], $r['title'] ?? '', $r['status'], $r['ip_address'], $r['browser'] ?? '', $r['device'] ?? '', $r['source_url'] ?? '', $r['created_at']]);
+            $csvRow = [$r['id'], $r['fullname'], $r['email'], $r['file_name'], $r['title'] ?? '', $r['status'], $r['ip_address'], $r['browser'] ?? '', $r['device'] ?? '', $r['source_url'] ?? '', $r['created_at']];
+            fputcsv($out, function_exists('app_csv_safe_row') ? app_csv_safe_row($csvRow) : $csvRow);
         }
     } catch (Throwable $e) {}
     fclose($out);
@@ -77,7 +78,11 @@ try {
                     <td class="small text-muted">
                         <?php if (!empty($r['device']) || !empty($r['browser'])): ?>
                             <?php echo e($r['browser'] ?? ''); ?><?php if (!empty($r['device'])): ?><br><span class="text-secondary"><?php echo e($r['device']); ?></span><?php endif; ?>
-                            <?php if (!empty($r['source_url'])): ?><br><a href="<?php echo e($r['source_url']); ?>" target="_blank" rel="noopener" class="text-decoration-none" title="<?php echo e($r['source_url']); ?>"><i class="bi bi-box-arrow-up-right"></i> nguồn</a><?php endif; ?>
+                            <?php
+                            $safeSrcUrl = trim((string) ($r['source_url'] ?? ''));
+                            $isSafeSrc = $safeSrcUrl !== '' && (function_exists('app_is_safe_href') ? app_is_safe_href($safeSrcUrl) : (bool) preg_match('#^(https?://|/(?!/))#i', $safeSrcUrl));
+                            ?>
+                            <?php if ($isSafeSrc): ?><br><a href="<?php echo e($safeSrcUrl); ?>" target="_blank" rel="noopener noreferrer" class="text-decoration-none" title="<?php echo e($safeSrcUrl); ?>"><i class="bi bi-box-arrow-up-right"></i> nguồn</a><?php endif; ?>
                         <?php else: ?><span class="text-muted">—</span><?php endif; ?>
                     </td>
                     <td><?php echo $r['status'] === 'sent' ? '<span class="badge bg-success">Đã gửi</span>' : '<span class="badge bg-danger" title="' . e($r['error_note'] ?? '') . '">Lỗi</span>'; ?></td>

@@ -11,14 +11,16 @@ $current_page = 'faq';
 require_once '../includes/header.php';
 
 // Handle Delete
-if (isset($_POST['delete_id'])) {
-    $id = $_POST['delete_id'];
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_id'])) {
+    require_valid_csrf_token();
+    $id = (int) $_POST['delete_id'];
     try {
         $stmt = $pdo->prepare("DELETE FROM faqs WHERE id = ?");
         $stmt->execute([$id]);
         $success = "Đã xóa FAQ thành công.";
     } catch (PDOException $e) {
-        $error = "Lỗi khi xóa: " . $e->getMessage();
+        error_log('FAQ delete error: ' . $e->getMessage());
+        $error = "Lỗi cơ sở dữ liệu khi xóa FAQ.";
     }
 }
 ?>
@@ -37,7 +39,7 @@ if (isset($_POST['delete_id'])) {
 
     <?php if (isset($success)): ?>
         <div class="alert alert-success alert-dismissible fade show rounded-3 shadow-sm border-0" role="alert">
-            <i class="bi bi-check-circle-fill me-2"></i> <?php echo $success; ?>
+            <i class="bi bi-check-circle-fill me-2"></i> <?php echo e($success); ?>
             <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
         </div>
     <?php endif; ?>
@@ -98,7 +100,8 @@ if (isset($_POST['delete_id'])) {
                                             <form method="POST" class="d-inline" data-confirm="Bạn có chắc muốn xóa FAQ này?"
                                                 data-confirm-title="Xóa FAQ" data-confirm-ok="Xóa ngay"
                                                 data-confirm-class="btn-danger">
-                                                <input type="hidden" name="delete_id" value="<?php echo $row['id']; ?>">
+                                                <input type="hidden" name="csrf_token" value="<?php echo e(generate_csrf_token()); ?>">
+                                                <input type="hidden" name="delete_id" value="<?php echo (int) $row['id']; ?>">
                                                 <button type="submit" class="btn btn-sm btn-light rounded-pill px-3 border"
                                                     title="Xóa">
                                                     <i class="bi bi-trash text-danger"></i>
@@ -113,7 +116,8 @@ if (isset($_POST['delete_id'])) {
                                 echo "<tr><td colspan='6' class='text-center py-5 text-muted'>Chưa có dữ liệu FAQ nào.</td></tr>";
                             }
                         } catch (PDOException $e) {
-                            echo "<tr><td colspan='5' class='text-center py-5 text-danger'>Lỗi tải dữ liệu: " . $e->getMessage() . "</td></tr>";
+                            error_log('FAQ list error: ' . $e->getMessage());
+                            echo "<tr><td colspan='6' class='text-center py-5 text-danger'>Lỗi tải dữ liệu FAQ.</td></tr>";
                         }
                         ?>
                     </tbody>

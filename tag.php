@@ -29,6 +29,7 @@ if ($slug) {
 }
 
 if (!$tag) {
+    PageCache::cancel();
     header("HTTP/1.1 404 Not Found");
     require '404.php';
     exit;
@@ -41,7 +42,10 @@ try {
     $total = (int) $cnt->fetchColumn();
 } catch (Throwable $e) { $total = 0; }
 $total_pages = max(1, (int) ceil($total / $per_page));
-if ($page > $total_pages) $page = $total_pages;
+if ($page > $total_pages) {
+    PageCache::cancel();
+    $page = $total_pages;
+}
 $offset = ($page - 1) * $per_page;
 
 try {

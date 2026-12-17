@@ -45,11 +45,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array(($_POST['action'] ?? ''), 
             }
         }
     } elseif ($action === '2fa_disable') {
-        $pdo->prepare("UPDATE users SET totp_secret = NULL, totp_enabled = 0 WHERE id = ?")->execute([$user_id]);
-        unset($_SESSION['profile_2fa_pending_secret']);
-        $success = 'Đã tắt xác thực 2 lớp (2FA).';
-        if (function_exists('log_activity')) {
-            log_activity('update', 'profile', $user_id, 'Tắt 2FA');
+        $currentPw = (string) ($_POST['current_password'] ?? '');
+        if ($currentPw === '' || !verify_password($currentPw, (string) ($user['password'] ?? ''))) {
+            $error = 'Vui lòng nhập đúng mật khẩu hiện tại để tắt xác thực 2 lớp (2FA).';
+        } else {
+            $pdo->prepare("UPDATE users SET totp_secret = NULL, totp_enabled = 0, totp_last_counter = NULL WHERE id = ?")->execute([$user_id]);
+            unset($_SESSION['profile_2fa_pending_secret']);
+            $success = 'Đã tắt xác thực 2 lớp (2FA).';
+            if (function_exists('log_activity')) {
+                log_activity('update', 'profile', $user_id, 'Tắt 2FA');
+            }
         }
     }
 
@@ -59,56 +64,91 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array(($_POST['action'] ?? ''), 
     $user = $stmt->fetch();
 } elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
     require_valid_csrf_token();
-    $full_name = trim($_POST['full_name']);
-    $email = trim($_POST['email']);
-    $password = $_POST['password'];
-    $confirm_password = $_POST['confirm_password'];
+    $full_name = trim($_POST['full_name'] ?? '');
+    $email = trim($_POST['email'] ?? '');
+    $current_password = (string) ($_POST['current_password'] ?? '');
+    $password = (string) ($_POST['password'] ?? '');
+    $confirm_password = (string) ($_POST['confirm_password'] ?? '');
 
     if (empty($full_name) || empty($email)) {
         $error = 'Vui lòng nhập họ tên và email.';
+    } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        $error = 'Địa chỉ email không hợp lệ.';
     } else {
-        try {
-            // Update Info
-            $sql = "UPDATE users SET full_name = ?, email = ?";
-            $params = [$full_name, $email];
+        $emailChanged = strcasecmp($email, (string) ($user['email'] ?? '')) !== 0;
+        $passwordChanging = ($password !== '');
 
-            // Update Password if provided
-            if (!empty($password)) {
-                if ($password !== $confirm_password) {
-                    $error = 'Mật khẩu xác nhận không khớp.';
-                } else {
-                    $sql .= ", password = ?";
-                    $params[] = secure_password($password);
+        if (($emailChanged || $passwordChanging) && ($current_password === '' || !verify_password($current_password, (string) ($user['password'] ?? '')))) {
+            $error = 'Vui lòng nhập đúng mật khẩu hiện tại để thay đổi email hoặc mật khẩu.';
+        }
+
+        if (empty($error)) {
+            try {
+                $dupStmt = $pdo->prepare("SELECT COUNT(*) FROM users WHERE email = ? AND id != ?");
+                $dupStmt->execute([$email, $user_id]);
+                if ((int) $dupStmt->fetchColumn() > 0) {
+                    $error = 'Email này đã được sử dụng bởi tài khoản khác.';
                 }
+            } catch (PDOException $e) {
+                error_log('Profile email check error: ' . $e->getMessage());
+                $error = 'Không thể kiểm tra email lúc này. Vui lòng thử lại.';
             }
+        }
 
-            if (empty($error)) {
-                $sql .= " WHERE id = ?";
-                $params[] = $user_id;
+        if (empty($error)) {
+            try {
+                // Update Info
+                $sql = "UPDATE users SET full_name = ?, email = ?";
+                $params = [$full_name, $email];
 
-                $stmt = $pdo->prepare($sql);
-                $stmt->execute($params);
-
-                // Update Session
-                $_SESSION['full_name'] = $full_name;
-
-                $success = 'Cập nhật hồ sơ thành công!';
-
-                if (function_exists('log_activity')) {
-                    $logMsg = "Cập nhật hồ sơ cá nhân";
-                    if (!empty($password)) {
-                        $logMsg .= " và đổi mật khẩu";
+                // Update Password if provided
+                if ($passwordChanging) {
+                    if (strlen($password) < 8) {
+                        $error = 'Mật khẩu mới phải có ít nhất 8 ký tự.';
+                    } elseif (!preg_match('/[A-Za-z]/', $password) || !preg_match('/[0-9]/', $password)) {
+                        $error = 'Mật khẩu mới phải chứa ít nhất 1 chữ cái và 1 chữ số.';
+                    } elseif ($password !== $confirm_password) {
+                        $error = 'Mật khẩu xác nhận không khớp.';
+                    } else {
+                        $sql .= ", password = ?";
+                        $params[] = secure_password($password);
                     }
-                    log_activity('update', 'profile', $user_id, $logMsg);
                 }
 
-                // Refresh user data
-                $stmt = $pdo->prepare("SELECT * FROM users WHERE id = ?");
-                $stmt->execute([$user_id]);
-                $user = $stmt->fetch();
+                if (empty($error)) {
+                    $sql .= " WHERE id = ?";
+                    $params[] = $user_id;
+
+                    $stmt = $pdo->prepare($sql);
+                    $stmt->execute($params);
+
+                    if ($passwordChanging) {
+                        session_regenerate_id(true);
+                        admin_clear_remember_me($pdo, (int) $user_id);
+                    }
+
+                    // Update Session
+                    $_SESSION['full_name'] = $full_name;
+
+                    $success = 'Cập nhật hồ sơ thành công!';
+
+                    if (function_exists('log_activity')) {
+                        $logMsg = "Cập nhật hồ sơ cá nhân";
+                        if ($passwordChanging) {
+                            $logMsg .= " và đổi mật khẩu";
+                        }
+                        log_activity('update', 'profile', $user_id, $logMsg);
+                    }
+
+                    // Refresh user data
+                    $stmt = $pdo->prepare("SELECT * FROM users WHERE id = ?");
+                    $stmt->execute([$user_id]);
+                    $user = $stmt->fetch();
+                }
+            } catch (PDOException $e) {
+                error_log('Profile update error: ' . $e->getMessage());
+                $error = 'Lỗi cơ sở dữ liệu khi cập nhật hồ sơ. Vui lòng thử lại.';
             }
-        } catch (PDOException $e) {
-            $error = 'Lỗi: ' . $e->getMessage();
         }
     }
 }
@@ -126,12 +166,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array(($_POST['action'] ?? ''), 
                 <div class="card-body">
                     <?php if ($error): ?>
                         <div class="alert alert-danger">
-                            <?php echo $error; ?>
+                            <?php echo e($error); ?>
                         </div>
                     <?php endif; ?>
                     <?php if ($success): ?>
                         <div class="alert alert-success">
-                            <?php echo $success; ?>
+                            <?php echo e($success); ?>
                         </div>
                     <?php endif; ?>
 
@@ -154,11 +194,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array(($_POST['action'] ?? ''), 
                         </div>
 
                         <hr>
-                        <h5 class="mb-3">Đổi mật khẩu (Để trống nếu không đổi)</h5>
+                        <h5 class="mb-3">Xác thực &amp; Đổi mật khẩu</h5>
 
                         <div class="mb-3">
-                            <label for="password" class="form-label">Mật khẩu mới</label>
-                            <input type="password" class="form-control" id="password" name="password">
+                            <label for="current_password" class="form-label">Mật khẩu hiện tại <small class="text-muted">(Bắt buộc khi đổi email hoặc mật khẩu)</small></label>
+                            <input type="password" class="form-control" id="current_password" name="current_password" autocomplete="current-password">
+                        </div>
+                        <div class="mb-3">
+                            <label for="password" class="form-label">Mật khẩu mới (Để trống nếu không đổi)</label>
+                            <input type="password" class="form-control" id="password" name="password" autocomplete="new-password">
                         </div>
                         <div class="mb-3">
                             <label for="confirm_password" class="form-label">Xác nhận mật khẩu mới</label>
@@ -191,6 +235,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array(($_POST['action'] ?? ''), 
                         <form method="POST" action="" onsubmit="return confirm('Tắt xác thực 2 lớp? Tài khoản sẽ kém an toàn hơn.');">
                             <input type="hidden" name="csrf_token" value="<?php echo e(generate_csrf_token()); ?>">
                             <input type="hidden" name="action" value="2fa_disable">
+                            <div class="mb-2">
+                                <input type="password" class="form-control form-control-sm" name="current_password" placeholder="Nhập mật khẩu hiện tại để xác nhận tắt 2FA" required autocomplete="current-password">
+                            </div>
                             <button type="submit" class="btn btn-outline-danger"><i class="bi bi-x-circle me-1"></i>Tắt 2FA</button>
                         </form>
                     <?php elseif ($show_2fa_setup && $otpUri !== ''): ?>

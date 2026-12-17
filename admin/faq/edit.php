@@ -31,6 +31,7 @@ try {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $id) {
+    require_valid_csrf_token();
     $question = trim($_POST['question'] ?? '');
     $answer = trim($_POST['answer'] ?? '');
     $sort_order = (int) ($_POST['sort_order'] ?? 0);
@@ -49,7 +50,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $id) {
             $faq['sort_order'] = $sort_order;
             $faq['status'] = $status;
         } catch (PDOException $e) {
-            $error = 'Lỗi: ' . $e->getMessage();
+            error_log('FAQ edit error: ' . $e->getMessage()); $error = 'Lỗi cơ sở dữ liệu khi cập nhật FAQ.';
         }
     }
 }
@@ -84,6 +85,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $id) {
                     <?php endif; ?>
 
                     <form method="POST" action="">
+                        <input type="hidden" name="csrf_token" value="<?php echo e(generate_csrf_token()); ?>">
                         <div class="mb-4">
                             <label for="question" class="form-label fw-bold">Câu hỏi <span class="text-danger">*</span></label>
                             <input

@@ -246,12 +246,15 @@ if (!isset($site_name))
                 <i class="bi bi-person-circle" style="font-size:14px;"></i>
                 <span class="wp-adminbar-text"><?php echo htmlspecialchars($_SESSION['username'] ?? 'Admin'); ?></span>
             </span>
-            <a href="<?php echo BASE_URL; ?>admin/logout.php" title="Đăng xuất"
-                style="color:#c3c4c7;text-decoration:none;padding:0 8px;height:32px;display:flex;align-items:center;gap:5px;transition:color .1s,background .1s;"
-                onmouseover="this.style.color='#d63638';this.style.background='#32373c'"
-                onmouseout="this.style.color='#c3c4c7';this.style.background='transparent'">
-                <i class="bi bi-box-arrow-right" style="font-size:13px;"></i>
-            </a>
+            <form method="POST" action="<?php echo e(BASE_URL); ?>admin/logout.php" style="margin:0;display:inline-flex;">
+                <input type="hidden" name="csrf_token" value="<?php echo e(generate_csrf_token()); ?>">
+                <button type="submit" title="Đăng xuất"
+                    style="background:transparent;border:0;color:#c3c4c7;text-decoration:none;padding:0 8px;height:32px;display:flex;align-items:center;gap:5px;transition:color .1s,background .1s;cursor:pointer;"
+                    onmouseover="this.style.color='#d63638';this.style.background='#32373c'"
+                    onmouseout="this.style.color='#c3c4c7';this.style.background='transparent'">
+                    <i class="bi bi-box-arrow-right" style="font-size:13px;"></i>
+                </button>
+            </form>
         </div>
     </div>
 </div>

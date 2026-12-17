@@ -6,8 +6,14 @@ require_once '../../includes/functions.php';
 
 require_admin_login();
 
-$id = (int)($_POST['id'] ?? $_GET['id'] ?? 0);
-$csrfToken = $_POST['csrf_token'] ?? $_GET['csrf_token'] ?? '';
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    $_SESSION['error'] = "Phương thức yêu cầu không hợp lệ.";
+    header("Location: index.php");
+    exit;
+}
+
+$id = (int)($_POST['id'] ?? 0);
+$csrfToken = $_POST['csrf_token'] ?? '';
 
 if ($id <= 0) {
     $_SESSION['error'] = "Invalid banner ID.";
@@ -28,12 +34,14 @@ if ($id <= 0) {
                 log_activity('delete', 'banner', $id, "Xóa banner ID: $id");
             }
 
-            // Delete files
-            if (!empty($banner['image_path']) && file_exists('../../' . $banner['image_path'])) {
-                unlink('../../' . $banner['image_path']);
+            // Delete files only if strictly inside managed upload folders (prevent Path Traversal)
+            $safeImg = app_safe_deletable_upload_path((string) ($banner['image_path'] ?? ''));
+            if ($safeImg !== null) {
+                @unlink($safeImg);
             }
-            if (!empty($banner['mobile_image_path']) && file_exists('../../' . $banner['mobile_image_path'])) {
-                unlink('../../' . $banner['mobile_image_path']);
+            $safeMob = app_safe_deletable_upload_path((string) ($banner['mobile_image_path'] ?? ''));
+            if ($safeMob !== null) {
+                @unlink($safeMob);
             }
 
             $_SESSION['success'] = "Đã xóa banner thành công.";
@@ -41,7 +49,8 @@ if ($id <= 0) {
             $_SESSION['error'] = "Banner không tồn tại.";
         }
     } catch (PDOException $e) {
-        $_SESSION['error'] = "Lỗi xóa banner: " . $e->getMessage();
+        error_log('Banner delete error: ' . $e->getMessage());
+        $_SESSION['error'] = "Lỗi cơ sở dữ liệu khi xóa banner.";
     }
 } else {
     $_SESSION['error'] = "ID không hợp lệ.";

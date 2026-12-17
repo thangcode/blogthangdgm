@@ -8,6 +8,18 @@
 $_url_prefixes_cache = null;
 
 /**
+ * Chuẩn hóa slug tiền tố URL (chỉ cho phép [a-z0-9-], chống tiêm chỉ thị vào .htaccess).
+ */
+function sanitizeUrlPrefixSlug($value, $default)
+{
+    $clean = strtolower(trim((string) $value));
+    $clean = preg_replace('/[^a-z0-9\-]/', '', $clean);
+    $clean = preg_replace('/-+/', '-', (string) $clean);
+    $clean = trim((string) $clean, '-');
+    return ($clean !== '') ? $clean : $default;
+}
+
+/**
  * Get all URL prefixes from settings (cached)
  */
 function getUrlPrefixes()
@@ -31,13 +43,13 @@ function getUrlPrefixes()
             switch ($row['setting_key']) {
                 case 'url_product_prefix':
                 case 'url_service_prefix':
-                    $_url_prefixes_cache['product'] = $row['setting_value'];
+                    $_url_prefixes_cache['product'] = sanitizeUrlPrefixSlug($row['setting_value'], 'san-pham');
                     break;
                 case 'url_category_prefix':
-                    $_url_prefixes_cache['category'] = $row['setting_value'];
+                    $_url_prefixes_cache['category'] = sanitizeUrlPrefixSlug($row['setting_value'], 'danh-muc');
                     break;
                 case 'url_post_prefix':
-                    $_url_prefixes_cache['post'] = $row['setting_value'];
+                    $_url_prefixes_cache['post'] = sanitizeUrlPrefixSlug($row['setting_value'], 'tin-tuc');
                     break;
             }
         }
@@ -197,7 +209,7 @@ function replaceHtaccessSection($marker, $content)
 function generateRewriteRules()
 {
     $prefixes = getUrlPrefixes();
-    $category = $prefixes['category'];
+    $category = sanitizeUrlPrefixSlug($prefixes['category'] ?? 'danh-muc', 'danh-muc');
 
     // Domain chính (cấu hình được). Khóa rewrite của blog chỉ chạy cho domain chính + môi trường dev,
     // tránh ảnh hưởng các addon domain dùng chung thư mục public_html.
@@ -214,6 +226,10 @@ RewriteCond %{HTTP_HOST} !^(www\.)?{$domainEsc}$ [NC]
 RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:\d+)?$ [NC]
 RewriteCond %{HTTP_HOST} !\.(test|local)$ [NC]
 RewriteRule ^ - [L]
+
+# Chặn truy cập trực tiếp qua HTTP vào các thư mục nội bộ & file dump của blog (đặt sau khóa host để không ảnh hưởng addon domain)
+RewriteRule ^(backups|database|includes|config|scripts|cache)(/|$) - [F,L,NC]
+RewriteRule \.(sql|bak|swp)$ - [F,L,NC]
 
 # Friendly URLs for Categories
 RewriteCond %{THE_REQUEST} \s/category\.php\?slug=([^\s&]+) [NC]

@@ -3,6 +3,7 @@
 // Yêu cầu biến $post (có id, document_name).
 if (empty($post['document_path'])) return;
 $doc_label = $post['document_name'] ?? 'tài liệu';
+$doc_csrf_val = (class_exists('PageCache') && PageCache::isEnabled()) ? '' : generate_csrf_token();
 ?>
 <section class="document-form" id="documentForm" aria-labelledby="docFormTitle">
     <div class="document-form__inner">
@@ -12,7 +13,7 @@ $doc_label = $post['document_name'] ?? 'tài liệu';
             <p>Nhập họ tên &amp; email, hệ thống sẽ gửi <strong>tài liệu</strong> về hộp thư của bạn ngay.</p>
         </div>
         <form id="docRequestForm" class="document-form__form" novalidate>
-            <input type="hidden" name="csrf_token" value="<?php echo generate_csrf_token(); ?>">
+            <input type="hidden" name="csrf_token" value="<?php echo e($doc_csrf_val); ?>">
             <input type="hidden" name="post_id" value="<?php echo (int) $post['id']; ?>">
             <input type="hidden" name="form_ts" value="<?php echo time(); ?>">
             <input type="hidden" name="source_url" value="<?php echo e(postUrl($post['slug'], true)); ?>">
@@ -47,6 +48,11 @@ $doc_label = $post['document_name'] ?? 'tài liệu';
             msg.classList.add('is-error');
             msg.textContent = 'Vui lòng nhập họ tên và email hợp lệ.';
             return;
+        }
+        var csrfInput = form.querySelector('input[name="csrf_token"]');
+        if (csrfInput && !csrfInput.value) {
+            var metaCsrf = document.querySelector('meta[name="csrf-token"]');
+            csrfInput.value = window.CSRF_TOKEN || (metaCsrf ? (metaCsrf.getAttribute('content') || '') : '');
         }
         btn.disabled = true;
         var old = btn.innerHTML;

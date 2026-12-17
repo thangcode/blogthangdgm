@@ -13,6 +13,28 @@ class BackupManager
         if (!is_dir($this->backupDir)) {
             mkdir($this->backupDir, 0755, true);
         }
+        $this->ensureGuard();
+    }
+
+    /**
+     * Đảm bảo thư mục backups/ luôn có .htaccess và index.html chặn truy cập trực tiếp qua HTTP.
+     */
+    private function ensureGuard(): void
+    {
+        if (!is_dir($this->backupDir)) {
+            return;
+        }
+        $ht = $this->backupDir . '.htaccess';
+        if (!is_file($ht)) {
+            @file_put_contents(
+                $ht,
+                "<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n</IfModule>\n"
+            );
+        }
+        $idx = $this->backupDir . 'index.html';
+        if (!is_file($idx)) {
+            @file_put_contents($idx, "<!doctype html><title>403</title>");
+        }
     }
 
     private function setStatus($message, $percent = 0)
@@ -34,15 +56,22 @@ class BackupManager
      */
     public function createFullBackup()
     {
+        $this->ensureGuard();
         $this->setStatus("Khởi tạo tiến trình...", 5);
         $timestamp = date('Y-m-d_H-i-s');
-        $dbFileName = "db_backup_{$timestamp}.sql";
+        $randSuffix = bin2hex(random_bytes(8));
+        $dbFileName = "db_backup_{$timestamp}_{$randSuffix}.sql";
         $zipFileName = "site_backup_{$timestamp}.zip";
 
         $dbPath = $this->backupDir . $dbFileName;
         $zipPath = $this->backupDir . $zipFileName;
 
         try {
+            $password = defined('BACKUP_PASSWORD') ? (string) BACKUP_PASSWORD : '';
+            if ($password === '') {
+                throw new Exception("BACKUP_PASSWORD is required to create an encrypted backup.");
+            }
+
             // 1. Export Database
             $this->setStatus("Đang xuất cơ sở dữ liệu...", 15);
             if (!$this->exportDatabase($dbPath)) {
@@ -51,7 +80,6 @@ class BackupManager
 
             // 2. Create Zip Archive
             $this->setStatus("Đang nén và mã hóa dữ liệu (có thể mất vài phút)...", 40);
-            $password = defined('BACKUP_PASSWORD') ? BACKUP_PASSWORD : null;
             if (!$this->createZip(dirname(__DIR__), $zipPath, $dbPath, $password)) {
                 throw new Exception("Failed to create encrypted zip archive.");
             }
@@ -99,8 +127,9 @@ class BackupManager
      */
     public function deleteBackup($filename)
     {
-        $filePath = $this->backupDir . basename($filename);
-        if (file_exists($filePath) && strpos(basename($filename), 'site_backup_') === 0) {
+        $base = basename((string) $filename);
+        $filePath = $this->backupDir . $base;
+        if (is_file($filePath) && strpos($base, 'site_backup_') === 0 && substr($base, -4) === '.zip') {
             return unlink($filePath);
         }
         return false;
@@ -196,12 +225,17 @@ class BackupManager
             });
             $files = new RecursiveIteratorIterator($filter, RecursiveIteratorIterator::SELF_FIRST);
 
+            $sourcePrefix = rtrim($source, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+
             foreach ($files as $file) {
-                $real = realpath($file->getPathname());
-                if ($real === false) {
+                if (method_exists($file, 'isLink') && $file->isLink()) {
                     continue;
                 }
-                $relativePath = substr($real, strlen($source) + 1);
+                $real = realpath($file->getPathname());
+                if ($real === false || strpos($real, $sourcePrefix) !== 0) {
+                    continue;
+                }
+                $relativePath = str_replace('\\', '/', substr($real, strlen($sourcePrefix)));
                 if ($relativePath === '') {
                     continue;
                 }
@@ -209,25 +243,40 @@ class BackupManager
                 if ($file->isDir()) {
                     $zip->addEmptyDir($relativePath);
                 } else if ($file->isFile()) {
-                    $zip->addFile($real, $relativePath);
-                    // Apply encryption if password is set
-                    if ($password) {
-                        $zip->setEncryptionName($relativePath, ZipArchive::EM_AES_256, $password);
+                    if (!$zip->addFile($real, $relativePath)) {
+                        $zip->close();
+                        @unlink($destination);
+                        return false;
+                    }
+                    // Apply encryption (fail closed if AES-256 encryption fails)
+                    if (!$password || !$zip->setEncryptionName($relativePath, ZipArchive::EM_AES_256, $password)) {
+                        $zip->close();
+                        @unlink($destination);
+                        return false;
                     }
                 }
             }
         } else if (is_file($source)) {
-            $zip->addFromString(basename($source), file_get_contents($source));
-            if ($password) {
-                $zip->setEncryptionName(basename($source), ZipArchive::EM_AES_256, $password);
+            $entryName = basename($source);
+            if (!$zip->addFromString($entryName, (string) file_get_contents($source))
+                || !$password
+                || !$zip->setEncryptionName($entryName, ZipArchive::EM_AES_256, $password)
+            ) {
+                $zip->close();
+                @unlink($destination);
+                return false;
             }
         }
 
         // Add extra SQL file if provided
         if ($extraFile && file_exists($extraFile)) {
-            $zip->addFile($extraFile, 'database.sql');
-            if ($password) {
-                $zip->setEncryptionName('database.sql', ZipArchive::EM_AES_256, $password);
+            if (!$zip->addFile($extraFile, 'database.sql')
+                || !$password
+                || !$zip->setEncryptionName('database.sql', ZipArchive::EM_AES_256, $password)
+            ) {
+                $zip->close();
+                @unlink($destination);
+                return false;
             }
         }
 
@@ -388,11 +437,37 @@ class BackupManager
             return ['success' => false, 'message' => 'Không tìm thấy hoặc không đọc được database.sql trong backup.'];
         }
 
-        // Safety dump BEFORE restoring
-        $safetyName = 'pre_restore_db_' . date('Y-m-d_H-i-s') . '.sql';
-        $safetyPath = $this->backupDir . $safetyName;
-        if (!$this->exportDatabase($safetyPath)) {
+        // Encrypted safety dump BEFORE restoring (never leave plaintext .sql in backups/)
+        $this->ensureGuard();
+        $password = defined('BACKUP_PASSWORD') ? (string) BACKUP_PASSWORD : '';
+        if ($password === '') {
+            return ['success' => false, 'message' => 'Thiếu mật khẩu mã hóa backup (BACKUP_PASSWORD). Đã hủy.'];
+        }
+        $ts = date('Y-m-d_H-i-s');
+        $randSuffix = bin2hex(random_bytes(8));
+        $safetySqlPath = $this->backupDir . "pre_restore_db_{$ts}_{$randSuffix}.sql";
+        $safetyName = "site_backup_prerestore_{$ts}.zip";
+        $safetyZipPath = $this->backupDir . $safetyName;
+
+        if (!$this->exportDatabase($safetySqlPath)) {
+            @unlink($safetySqlPath);
             return ['success' => false, 'message' => 'Không thể tạo bản sao lưu an toàn trước khi khôi phục. Đã hủy.'];
+        }
+        $safetyZip = new ZipArchive();
+        $packedOk = false;
+        if ($safetyZip->open($safetyZipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) === true) {
+            if ($safetyZip->addFile($safetySqlPath, 'database.sql')
+                && $safetyZip->setEncryptionName('database.sql', ZipArchive::EM_AES_256, $password)
+            ) {
+                $packedOk = $safetyZip->close();
+            } else {
+                $safetyZip->close();
+            }
+        }
+        @unlink($safetySqlPath);
+        if (!$packedOk) {
+            @unlink($safetyZipPath);
+            return ['success' => false, 'message' => 'Không thể mã hóa bản sao lưu an toàn trước khi khôi phục. Đã hủy.'];
         }
 
         $statements = self::splitSqlStatements($sql);

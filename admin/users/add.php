@@ -4,8 +4,8 @@ session_start();
 require_once '../../config/database.php';
 require_once '../../includes/functions.php';
 
+require_admin_login();
 $current_page = 'users';
-require_once '../includes/header.php';
 
 $error = '';
 $success = '';
@@ -21,8 +21,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (empty($username) || empty($full_name) || empty($password)) {
         $error = 'Vui lòng điền đầy đủ: Tên đăng nhập, Họ tên và Mật khẩu.';
     }
-    elseif (strlen($password) < 6) {
-        $error = 'Mật khẩu phải có ít nhất 6 ký tự.';
+    elseif (!preg_match('/^[a-zA-Z0-9_]{3,50}$/', $username)) {
+        $error = 'Tên đăng nhập chỉ được chứa chữ cái, số, dấu gạch dưới (3-50 ký tự).';
+    }
+    elseif ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        $error = 'Địa chỉ email không hợp lệ.';
+    }
+    elseif (strlen($password) < 8 || !preg_match('/[A-Za-z]/', $password) || !preg_match('/[0-9]/', $password)) {
+        $error = 'Mật khẩu phải có ít nhất 8 ký tự, gồm cả chữ cái và chữ số.';
     }
     elseif ($password !== $confirm_password) {
         $error = 'Mật khẩu xác nhận không khớp.';
@@ -33,14 +39,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $check = $pdo->prepare("SELECT id FROM users WHERE username = ?");
             $check->execute([$username]);
             if ($check->fetch()) {
-                $error = 'Tên đăng nhập <strong>' . e($username) . '</strong> đã tồn tại.';
+                $error = 'Tên đăng nhập "' . $username . '" đã tồn tại.';
             }
             elseif ($email !== '' && (function () use ($pdo, $email) {
                 $c = $pdo->prepare("SELECT id FROM users WHERE email = ? LIMIT 1");
                 $c->execute([$email]);
                 return (bool) $c->fetch();
             })()) {
-                $error = 'Email <strong>' . e($email) . '</strong> đã được dùng cho tài khoản khác.';
+                $error = 'Email "' . $email . '" đã được dùng cho tài khoản khác.';
             }
             else {
                 $hashed = secure_password($password);
@@ -56,10 +62,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
         catch (PDOException $e) {
-            $error = 'Lỗi: ' . $e->getMessage();
+            error_log('User add error: ' . $e->getMessage());
+            $error = 'Lỗi cơ sở dữ liệu khi tạo tài khoản. Vui lòng thử lại.';
         }
     }
 }
+
+require_once '../includes/header.php';
 ?>
 
 <div class="container-fluid">
@@ -77,7 +86,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 <div class="card-body">
                     <?php if ($error): ?>
                     <div class="alert alert-danger">
-                        <?php echo $error; ?>
+                        <?php echo e($error); ?>
                     </div>
                     <?php
 endif; ?>
@@ -109,7 +118,7 @@ endif; ?>
                         <div class="mb-3">
                             <label for="password" class="form-label">Mật khẩu <span class="text-danger">*</span></label>
                             <input type="password" class="form-control" id="password" name="password" required
-                                minlength="6">
+                                minlength="8">
                         </div>
                         <div class="mb-3">
                             <label for="confirm_password" class="form-label">Xác nhận mật khẩu <span

@@ -62,7 +62,7 @@ $custom_script_footer = filter_public_custom_script_markup(get_setting('custom_s
                 // Support format: "Label|URL" or auto-detect if line contains a URL
                 if (strpos($line, '|') !== false) {
                     $parts = explode('|', $line, 2);
-                    $links[] = ['text' => trim($parts[0]), 'url' => trim($parts[1])];
+                    $candUrl = trim($parts[1]); if (function_exists('app_is_safe_href') ? app_is_safe_href($candUrl) : (bool) preg_match('#^(https?://|/(?!/))#i', $candUrl)) { $links[] = ['text' => trim($parts[0]), 'url' => $candUrl]; }
                 } else {
                     // Fallback: find URL in line (looks for http/https)
                     if (preg_match('#(https?://\S+)#i', $line, $m)) {
@@ -1250,7 +1250,7 @@ $needs_locations_js = !empty($GLOBALS['require_locations_js']);
 
 <script>
     (function () {
-        const endpoint = '<?php echo BASE_URL; ?>api/traffic-event.php';
+        const endpoint = <?php echo json_encode((string) BASE_URL . 'api/traffic-event.php', JSON_UNESCAPED_SLASHES | JSON_HEX_TAG); ?>;
         const startTime = Date.now();
         let pageExitTracked = false;
         let exitSeconds = 0;

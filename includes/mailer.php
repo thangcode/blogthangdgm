@@ -72,7 +72,8 @@ function send_smtp_email($subject, $htmlBody, $textBody = '', $toEmail = '', $to
     $host = trim((string) get_setting('smtp_host', ''));
     $port = (int) get_setting('smtp_port', '587');
     $user = trim((string) get_setting('smtp_user', ''));
-    $pass = (string) get_setting('smtp_pass', '');
+    $rawPass = (string) get_setting('smtp_pass', '');
+    $pass = function_exists('app_decrypt') ? app_decrypt($rawPass) : $rawPass;
     $secure = strtolower(trim((string) get_setting('smtp_secure', 'tls')));
 
     $fromEmail = trim((string) get_setting('smtp_from_email', get_setting('contact_email', '')));
@@ -96,6 +97,26 @@ function send_smtp_email($subject, $htmlBody, $textBody = '', $toEmail = '', $to
 
     if ($port <= 0) {
         $port = 587;
+    }
+    if (!in_array($port, [25, 465, 587, 2525], true)) {
+        return ['success' => false, 'message' => 'SMTP port must be one of 25, 465, 587, 2525', 'debug' => $debugBuffer];
+    }
+    if (function_exists('app_is_public_ip')) {
+        $remoteAddr = trim((string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+        $isLocalEnv = (PHP_SAPI === 'cli' && stripos(PHP_OS, 'WIN') === 0)
+            || (in_array($remoteAddr, ['127.0.0.1', '::1'], true) && empty($_SERVER['HTTP_CF_CONNECTING_IP']));
+        if (!$isLocalEnv) {
+            $smtpHostClean = trim($host, '[]');
+            $smtpIps = filter_var($smtpHostClean, FILTER_VALIDATE_IP) ? [$smtpHostClean] : (@gethostbynamel($smtpHostClean) ?: []);
+            if (empty($smtpIps)) {
+                return ['success' => false, 'message' => 'Cannot resolve SMTP host', 'debug' => $debugBuffer];
+            }
+            foreach ($smtpIps as $sip) {
+                if (!app_is_public_ip((string) $sip)) {
+                    return ['success' => false, 'message' => 'SMTP host resolves to restricted internal IP', 'debug' => $debugBuffer];
+                }
+            }
+        }
     }
 
 

@@ -228,7 +228,7 @@ RewriteCond %{HTTP_HOST} !\.(test|local)$ [NC]
 RewriteRule ^ - [L]
 
 # Chặn truy cập trực tiếp qua HTTP vào các thư mục nội bộ & file dump của blog (đặt sau khóa host để không ảnh hưởng addon domain)
-RewriteRule ^(backups|database|includes|config|scripts|cache)(/|$) - [F,L,NC]
+RewriteRule ^(backups|database|includes|config|scripts|cache/pages)(/|$) - [F,L,NC]
 RewriteRule \.(sql|bak|swp)$ - [F,L,NC]
 
 # Friendly URLs for Categories

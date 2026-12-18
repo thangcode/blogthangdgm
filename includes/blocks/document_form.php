@@ -17,9 +17,9 @@ $doc_csrf_val = (class_exists('PageCache') && PageCache::isEnabled()) ? '' : gen
             <input type="hidden" name="post_id" value="<?php echo (int) $post['id']; ?>">
             <input type="hidden" name="form_ts" value="<?php echo time(); ?>">
             <input type="hidden" name="source_url" value="<?php echo e(postUrl($post['slug'], true)); ?>">
-            <!-- honeypot -->
-            <div class="d-none" aria-hidden="true">
-                <input type="text" name="website" tabindex="-1" autocomplete="off">
+            <!-- honeypot (tránh đặt name="website" vì Chrome Autofill tự điền URL đã lưu) -->
+            <div class="d-none" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden;">
+                <input type="text" name="doc_hp_check" value="" tabindex="-1" autocomplete="new-password" data-lpignore="true" data-1p-ignore="true" data-form-type="other">
             </div>
             <div class="document-form__row">
                 <input type="text" name="fullname" class="form-control" placeholder="Họ và tên" required maxlength="150">
@@ -54,20 +54,50 @@ $doc_csrf_val = (class_exists('PageCache') && PageCache::isEnabled()) ? '' : gen
             var metaCsrf = document.querySelector('meta[name="csrf-token"]');
             csrfInput.value = window.CSRF_TOKEN || (metaCsrf ? (metaCsrf.getAttribute('content') || '') : '');
         }
+        var baseUrl = window.BASE_URL || '/';
         btn.disabled = true;
         var old = btn.innerHTML;
         btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Đang gửi...';
-        fetch((window.BASE_URL || '/') + 'api/request-document.php', {
-            method: 'POST',
-            headers: { 'X-Requested-With': 'XMLHttpRequest' },
-            body: new FormData(form)
+
+        var ensureCsrf = (csrfInput && csrfInput.value)
+            ? Promise.resolve(csrfInput.value)
+            : fetch(baseUrl + 'api/csrf-token.php', {
+                credentials: 'same-origin',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            })
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+                var tok = (data && data.token) ? String(data.token) : '';
+                if (tok && csrfInput) {
+                    csrfInput.value = tok;
+                    window.CSRF_TOKEN = tok;
+                }
+                return tok;
+            })
+            .catch(function () { return ''; });
+
+        ensureCsrf.then(function () {
+            return fetch(baseUrl + 'api/request-document.php', {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                body: new FormData(form)
+            });
         })
         .then(function (r) { return r.json(); })
         .then(function (d) {
             if (d && d.success) {
                 msg.classList.add('is-success');
                 msg.textContent = d.message || 'Đã gửi! Vui lòng kiểm tra email của bạn.';
+                var savedToken = csrfInput ? csrfInput.value : '';
                 form.reset();
+                if (csrfInput && savedToken) {
+                    csrfInput.value = savedToken;
+                }
+                var tsInput = form.querySelector('input[name="form_ts"]');
+                if (tsInput) {
+                    tsInput.value = String(Math.floor(Date.now() / 1000) - 3);
+                }
             } else {
                 msg.classList.add('is-error');
                 msg.textContent = (d && d.message) ? d.message : 'Có lỗi xảy ra, vui lòng thử lại.';

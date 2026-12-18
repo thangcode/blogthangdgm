@@ -28,8 +28,8 @@ if (!verify_csrf_token($csrf)) {
     dr_json(false, 'Phiên đã hết hạn, vui lòng tải lại trang.');
 }
 
-// Honeypot + thời gian tối thiểu (chống bot)
-if (trim((string) ($_POST['website'] ?? '')) !== '') {
+// Honeypot + thời gian tối thiểu (chống bot; không dùng field "website" để tránh Chrome Autofill điền nhầm)
+if (trim((string) ($_POST['doc_hp_check'] ?? '')) !== '') {
     dr_json(true, 'Đã gửi! Vui lòng kiểm tra email của bạn.'); // im lặng với bot
 }
 $ts = (int) ($_POST['form_ts'] ?? 0);
@@ -97,7 +97,25 @@ if ($docDirReal === false || $fileReal === false || strpos($fileReal, $docDirPre
     dr_json(false, 'Hệ thống chưa tìm thấy file tài liệu. Vui lòng liên hệ quản trị viên.');
 }
 
-$docName = $post['document_name'] ?: basename($fileReal);
+$realExt = strtolower(pathinfo($fileReal, PATHINFO_EXTENSION));
+$rawDocName = trim((string) ($post['document_name'] ?? ''));
+if ($rawDocName === '') {
+    $docName = basename($fileReal);
+} else {
+    $nameExt = strtolower(pathinfo($rawDocName, PATHINFO_EXTENSION));
+    $docName = ($realExt !== '' && $nameExt !== $realExt) ? ($rawDocName . '.' . $realExt) : $rawDocName;
+}
+$mimeMap = [
+    'pdf'  => 'application/pdf',
+    'doc'  => 'application/msword',
+    'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'xls'  => 'application/vnd.ms-excel',
+    'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'ppt'  => 'application/vnd.ms-powerpoint',
+    'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    'zip'  => 'application/zip',
+];
+$docMime = $mimeMap[$realExt] ?? '';
 $siteName = get_setting('site_name', 'Thắng Digital Marketing');
 $postUrlAbs = BASE_URL . ltrim($post['slug'], '/') . '/';
 
@@ -119,8 +137,9 @@ $text = "Xin chao $fullname,\nTai lieu: $docName duoc dinh kem.\nBai viet: $post
 $status = 'failed';
 $errNote = null;
 $result = send_smtp_email($subject, $html, $text, $email, $fullname, [
-    'attachments' => [['path' => $fileReal, 'name' => $docName]],
-    'no_admin_cc' => true,
+    'attachments'    => [['path' => $fileReal, 'name' => $docName, 'mime' => $docMime]],
+    'no_admin_cc'    => true,
+    'align_reply_to' => true,
 ]);
 if (!empty($result['success'])) {
     $status = 'sent';

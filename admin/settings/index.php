@@ -848,13 +848,18 @@ require_once '../includes/header.php';
                             </div>
 
                             <div class="col-md-12">
-                                <div class="d-flex align-items-center gap-2">
+                                <div class="d-flex flex-wrap align-items-center gap-2">
+                                    <input type="email" class="form-control" id="test_email_override" style="max-width:290px;"
+                                        placeholder="Email nhận thử riêng (tuỳ chọn)">
+                                    <div class="form-check me-2">
+                                        <input class="form-check-input" type="checkbox" id="test_email_with_doc" value="1" checked>
+                                        <label class="form-check-label small" for="test_email_with_doc">Kèm PDF mẫu (như gửi tài liệu)</label>
+                                    </div>
                                     <button type="button" class="btn btn-outline-primary" id="send_test_email_btn">
                                         <i class="bi bi-send me-1"></i> Gửi email test
                                     </button>
-                                    <small class="text-muted">Lưu cấu hình trước, rồi bấm test để kiểm tra SMTP thực
-                                        tế.</small>
                                 </div>
+                                <small class="text-muted d-block mt-1">Lưu cấu hình trước, rồi bấm test (có thể nhập một email khách bất kỳ để kiểm tra đúng luồng gửi tài liệu đính kèm).</small>
                             </div>
                         </div>
                     </div>
@@ -1342,6 +1347,14 @@ require_once '../includes/header.php';
                     AdminSecurity.applyCsrf(body);
                 } else {
                     body.set('csrf_token', '<?php echo e(generate_csrf_token()); ?>');
+                }
+                const testOverrideEl = document.getElementById('test_email_override');
+                const testWithDocEl = document.getElementById('test_email_with_doc');
+                if (testOverrideEl && testOverrideEl.value.trim() !== '') {
+                    body.set('test_to', testOverrideEl.value.trim());
+                }
+                if (testWithDocEl && testWithDocEl.checked) {
+                    body.set('with_attachment', '1');
                 }
                 fetch('test-email.php', {
                     method: 'POST',

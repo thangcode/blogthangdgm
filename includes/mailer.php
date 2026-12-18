@@ -131,7 +131,10 @@ function send_smtp_email($subject, $htmlBody, $textBody = '', $toEmail = '', $to
         $mail->Timeout = 15;
         $mail->CharSet = 'UTF-8';
         $mail->Encoding = 'base64';
-        $mail->ContentType = 'text/html; charset=UTF-8';
+        $fromDomain = strtolower(trim((string) substr((string) strrchr($fromEmail, '@'), 1)));
+        if ($fromDomain !== '' && preg_match('/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i', $fromDomain)) {
+            $mail->Hostname = $fromDomain;
+        }
 
         if ($debugEnabled) {
             $mail->SMTPDebug = 2;
@@ -159,7 +162,11 @@ function send_smtp_email($subject, $htmlBody, $textBody = '', $toEmail = '', $to
             $mail->addAddress($recipient3);
         }
         if ($replyTo !== '' && filter_var($replyTo, FILTER_VALIDATE_EMAIL)) {
-            $mail->addReplyTo($replyTo);
+            $replyDomain = strtolower(trim((string) substr((string) strrchr($replyTo, '@'), 1)));
+            $requireAlignedReply = !empty($options['align_reply_to']);
+            if (!$requireAlignedReply || $fromDomain === '' || $replyDomain === $fromDomain) {
+                $mail->addReplyTo($replyTo);
+            }
         }
 
         // Đính kèm file (nếu có) — chỉ nhận đường dẫn file tồn tại.
@@ -168,7 +175,12 @@ function send_smtp_email($subject, $htmlBody, $textBody = '', $toEmail = '', $to
                 $attPath = is_array($att) ? ($att['path'] ?? '') : (string) $att;
                 if ($attPath !== '' && is_file($attPath)) {
                     $attName = is_array($att) ? ($att['name'] ?? basename($attPath)) : basename($attPath);
-                    $mail->addAttachment($attPath, $attName);
+                    $attMime = is_array($att) ? trim((string) ($att['mime'] ?? '')) : '';
+                    if ($attMime !== '') {
+                        $mail->addAttachment($attPath, $attName, PHPMailer::ENCODING_BASE64, $attMime);
+                    } else {
+                        $mail->addAttachment($attPath, $attName);
+                    }
                 }
             }
         }

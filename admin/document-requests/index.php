@@ -85,7 +85,16 @@ try {
                             <?php if ($isSafeSrc): ?><br><a href="<?php echo e($safeSrcUrl); ?>" target="_blank" rel="noopener noreferrer" class="text-decoration-none" title="<?php echo e($safeSrcUrl); ?>"><i class="bi bi-box-arrow-up-right"></i> nguồn</a><?php endif; ?>
                         <?php else: ?><span class="text-muted">—</span><?php endif; ?>
                     </td>
-                    <td><?php echo $r['status'] === 'sent' ? '<span class="badge bg-success">Đã gửi</span>' : '<span class="badge bg-danger" title="' . e($r['error_note'] ?? '') . '">Lỗi</span>'; ?></td>
+                    <td>
+                        <?php if ($r['status'] === 'sent'): ?>
+                            <span class="badge bg-success">Đã gửi</span>
+                        <?php else: ?>
+                            <span class="badge bg-danger">Lỗi</span>
+                            <?php if (!empty($r['error_note'])): ?>
+                                <div class="small text-danger mt-1" style="max-width:240px;word-break:break-word;"><?php echo e($r['error_note']); ?></div>
+                            <?php endif; ?>
+                        <?php endif; ?>
+                    </td>
                     <td class="small"><?php echo date('d/m/Y H:i', strtotime($r['created_at'])); ?></td>
                 </tr>
             <?php endforeach; ?>

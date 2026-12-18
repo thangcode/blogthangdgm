@@ -320,22 +320,42 @@ function blog_embed_youtube(string $html): string
         );
     }
 
-    // 1) <p>  https://youtu.be/xxxx  </p>  (chỉ chứa đúng 1 URL)
+    // 1) Khối đơn (<p>, <div>, <h1..h6>) chỉ chứa đúng 1 URL YouTube trần
+    //    HOẶC 1 thẻ <a href="URL">URL</a> do TinyMCE autolink tự bọc khi dán link.
     $html = preg_replace_callback(
-        '~<p[^>]*>\s*((?:https?:)?//[^\s<]*youtu[^\s<]*)\s*</p>~i',
+        '~<(p|div|h[1-6])\b[^>]*>(?:\s|&nbsp;|<br\s*/?>|<(?:/?(?:strong|b|em|i|span))\b[^>]*>)*(?:<a\b[^>]*\bhref=("|\')([^"\']*youtu[^"\']*)\2[^>]*>([\s\S]*?)</a>|((?:https?:)?//[^\s<]*youtu[^\s<]*))(?:\s|&nbsp;|<br\s*/?>|<(?:/?(?:strong|b|em|i|span))\b[^>]*>)*</\1>~iu',
         function ($m) {
-            $id = blog_youtube_id($m[1]);
-            return $id ? blog_youtube_iframe($id) : $m[0];
+            if (!empty($m[5])) {
+                $id = blog_youtube_id($m[5]);
+                return $id ? blog_youtube_iframe($id) : $m[0];
+            }
+            $hrefUrl = (string) ($m[3] ?? '');
+            $anchorText = trim(str_replace("\xC2\xA0", ' ', html_entity_decode(strip_tags((string) ($m[4] ?? '')), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+            $idHref = blog_youtube_id($hrefUrl);
+            $idText = blog_youtube_id($anchorText);
+            // Chỉ tự nhúng khi nội dung chữ của thẻ <a> cũng chính là URL YouTube (tránh biến tiêu đề có gắn link thành iframe)
+            if ($idHref && $idText && $idHref === $idText && !preg_match('/\s/u', $anchorText)) {
+                return blog_youtube_iframe($idHref);
+            }
+            return $m[0];
         },
         $html
     );
 
-    // 2) URL trần đứng riêng 1 dòng (không nằm trong thuộc tính/thẻ a).
+    // 2) URL trần hoặc <a href="URL">URL</a> đứng riêng 1 dòng (ngăn cách bởi \n hoặc <br>).
     $html = preg_replace_callback(
-        '~(^|\n|<br\s*/?>)\s*((?:https?:)?//[^\s<]*youtu[^\s<]*)\s*(?=\n|<br\s*/?>|$)~i',
+        '~(^|\n|<br\s*/?>)(?:\s|&nbsp;)*(?:<a\b[^>]*\bhref=("|\')([^"\']*youtu[^"\']*)\2[^>]*>\s*((?:https?:)?//[^\s<]*youtu[^\s<]*)\s*</a>|((?:https?:)?//[^\s<]*youtu[^\s<]*))(?:\s|&nbsp;)*(?=\n|<br\s*/?>|$)~iu',
         function ($m) {
-            $id = blog_youtube_id($m[2]);
-            return $id ? $m[1] . blog_youtube_iframe($id) : $m[0];
+            if (!empty($m[5])) {
+                $id = blog_youtube_id($m[5]);
+                return $id ? $m[1] . blog_youtube_iframe($id) : $m[0];
+            }
+            $idHref = blog_youtube_id((string) ($m[3] ?? ''));
+            $idText = blog_youtube_id((string) ($m[4] ?? ''));
+            if ($idHref && $idText && $idHref === $idText) {
+                return $m[1] . blog_youtube_iframe($idHref);
+            }
+            return $m[0];
         },
         $html
     );

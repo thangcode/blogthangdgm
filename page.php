@@ -42,7 +42,8 @@ if ($is_unpublished_preview) {
     header('X-Robots-Tag: noindex, nofollow');
 }
 
-$content = blog_wrap_tables((string) ($page['content'] ?? ''));
+$content = blog_embed_youtube((string) ($page['content'] ?? ''));
+$content = blog_wrap_tables($content);
 $content = blog_demote_headings($content);
 [$toc_html, $content] = blog_build_toc($content);
 

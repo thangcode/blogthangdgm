@@ -6,6 +6,7 @@
 session_start();
 require_once '../config/database.php';
 require_once '../includes/functions.php';
+require_once '../includes/blog.php';
 require_once '../includes/mailer.php';
 
 header('Content-Type: application/json; charset=UTF-8');
@@ -72,9 +73,13 @@ try {
     }
 } catch (Throwable $e) { /* bỏ qua nếu lỗi đếm */ }
 
-// Lấy bài + tài liệu (đường dẫn từ DB, không từ client)
+// Lấy bài + tài liệu (đường dẫn từ DB, không từ client; cho phép Admin test ngay cả khi bài đang ở chế độ Xem trước bản nháp)
+$canPreviewDoc = function_exists('can_preview_unpublished_content') && can_preview_unpublished_content();
 try {
-    $s = $pdo->prepare("SELECT id, title, slug, document_path, document_name FROM posts WHERE id = ? AND status = 1 LIMIT 1");
+    $sqlPost = $canPreviewDoc
+        ? "SELECT id, title, slug, document_path, document_name FROM posts WHERE id = ? AND deleted_at IS NULL LIMIT 1"
+        : "SELECT id, title, slug, document_path, document_name FROM posts WHERE id = ? AND status = 1 AND deleted_at IS NULL LIMIT 1";
+    $s = $pdo->prepare($sqlPost);
     $s->execute([$post_id]);
     $post = $s->fetch();
 } catch (Throwable $e) {
@@ -118,6 +123,12 @@ $mimeMap = [
 $docMime = $mimeMap[$realExt] ?? '';
 $siteName = get_setting('site_name', 'Thắng Digital Marketing');
 $postUrlAbs = BASE_URL . ltrim($post['slug'], '/') . '/';
+$downloadUrl = blog_document_download_url((int) $post['id'], (string) $post['document_path'], 7 * 86400);
+$canAttachDirectly = blog_should_attach_document_to_email($fileReal, $realExt);
+
+$deliveryHtmlNote = $canAttachDirectly
+    ? '<p>Cảm ơn bạn đã quan tâm. Tài liệu <strong>' . mail_h($docName) . '</strong> đã được đính kèm trực tiếp trong email này (hoặc bạn có thể bấm nút bên dưới để tải nhanh):</p>'
+    : '<p>Cảm ơn bạn đã quan tâm. Để tránh bị hộp thư chặn tệp nén chứa mã lệnh/dung lượng lớn, hệ thống đã tạo liên kết tải bảo mật riêng cho tài liệu <strong>' . mail_h($docName) . '</strong> (hiệu lực 7 ngày):</p>';
 
 $subject = 'Tài liệu: ' . $post['title'];
 $html = '<!doctype html><html lang="vi"><head><meta charset="UTF-8"></head>'
@@ -126,21 +137,25 @@ $html = '<!doctype html><html lang="vi"><head><meta charset="UTF-8"></head>'
     . '<table role="presentation" width="600" style="width:100%;max-width:600px;background:#fff;border-radius:14px;overflow:hidden;border:1px solid #e5e7eb;">'
     . '<tr><td style="background:linear-gradient(135deg,#6366f1,#8b5cf6);padding:24px;color:#fff;">'
     . '<h1 style="margin:0;font-size:20px;">Tài liệu của bạn đã sẵn sàng</h1></td></tr>'
-    . '<tr><td style="padding:24px;color:#111827;">'
+    . '<tr><td style="padding:24px;color:#111827;line-height:1.6;">'
     . '<p>Xin chào <strong>' . mail_h($fullname) . '</strong>,</p>'
-    . '<p>Cảm ơn bạn đã quan tâm. Tài liệu <strong>' . mail_h($docName) . '</strong> được đính kèm trong email này.</p>'
+    . $deliveryHtmlNote
+    . '<p style="margin:20px 0;"><a href="' . mail_h($downloadUrl) . '" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:700;">Tải xuống: ' . mail_h($docName) . '</a></p>'
     . '<p>Bài viết liên quan: <a href="' . mail_h($postUrlAbs) . '" style="color:#2563eb;">' . mail_h($post['title']) . '</a></p>'
     . '<p style="color:#6b7280;font-size:13px;margin-top:24px;">Trân trọng,<br>' . mail_h($siteName) . '</p>'
     . '</td></tr></table></td></tr></table></body></html>';
-$text = "Xin chao $fullname,\nTai lieu: $docName duoc dinh kem.\nBai viet: $postUrlAbs\n$siteName";
+$text = "Xin chào $fullname,\nTài liệu: $docName\nTải xuống tại (hiệu lực 7 ngày): $downloadUrl\nBài viết: $postUrlAbs\n$siteName";
 
 $status = 'failed';
 $errNote = null;
-$result = send_smtp_email($subject, $html, $text, $email, $fullname, [
-    'attachments'    => [['path' => $fileReal, 'name' => $docName, 'mime' => $docMime]],
+$mailOpts = [
     'no_admin_cc'    => true,
     'align_reply_to' => true,
-]);
+];
+if ($canAttachDirectly) {
+    $mailOpts['attachments'] = [['path' => $fileReal, 'name' => $docName, 'mime' => $docMime]];
+}
+$result = send_smtp_email($subject, $html, $text, $email, $fullname, $mailOpts);
 if (!empty($result['success'])) {
     $status = 'sent';
 } else {

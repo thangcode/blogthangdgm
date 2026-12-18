@@ -785,3 +785,134 @@ if (!function_exists('blog_import_youtube_thumb')) {
         return null;
     }
 }
+
+if (!function_exists('blog_document_download_url')) {
+    /**
+     * Sinh URL tải tài liệu có chữ ký HMAC-SHA256 và thời hạn (mặc định 7 ngày).
+     * Vẫn giữ thư mục assets/uploads/documents chặn truy cập trực tiếp (.htaccess),
+     * chỉ ai nhận được email có chữ ký hợp lệ mới tải được.
+     */
+    function blog_document_download_url(int $postId, string $documentPath, int $ttlSeconds = 604800): string
+    {
+        $exp = time() + max(300, $ttlSeconds);
+        $docNorm = ltrim(str_replace('\\', '/', trim($documentPath)), '/');
+        $secret = defined('SECURITY_KEY') ? (string) SECURITY_KEY : 'blog_doc_fallback';
+        $key = hash_hmac('sha256', 'blog_doc_dl_v1', $secret);
+        $sig = hash_hmac('sha256', 'doc_dl|' . $postId . '|' . $docNorm . '|' . $exp, $key);
+        $base = defined('BASE_URL') ? rtrim((string) BASE_URL, '/') : '';
+        return $base . '/api/download-document.php?post_id=' . $postId . '&exp=' . $exp . '&sig=' . $sig;
+    }
+}
+
+if (!function_exists('blog_verify_document_download_sig')) {
+    function blog_verify_document_download_sig(int $postId, string $documentPath, int $exp, string $sig): bool
+    {
+        if ($postId <= 0 || $exp < time() || !preg_match('/\A[a-f0-9]{64}\z/', $sig)) {
+            return false;
+        }
+        $docNorm = ltrim(str_replace('\\', '/', trim($documentPath)), '/');
+        $secret = defined('SECURITY_KEY') ? (string) SECURITY_KEY : 'blog_doc_fallback';
+        $key = hash_hmac('sha256', 'blog_doc_dl_v1', $secret);
+        $expected = hash_hmac('sha256', 'doc_dl|' . $postId . '|' . $docNorm . '|' . $exp, $key);
+        return hash_equals($expected, $sig);
+    }
+}
+
+if (!function_exists('blog_should_attach_document_to_email')) {
+    /**
+     * Kiểm tra file tài liệu có an toàn để đính kèm trực tiếp vào MIME email không.
+     * - Gmail chặn cứng (552-5.7.0 BlockedMessage) mọi email đính kèm .zip bên trong có chứa
+     *   script/thực thi (.bat, .cmd, .ps1, .exe, .js, .vbs, .msi, .sh, .reg, .jar...) hoặc nén lồng/mã hóa.
+     * - Amazon SES cũng giới hạn tổng dung lượng MIME 10MB (~7MB file gốc trước Base64).
+     * Với các trường hợp này, trả về false để hệ thống gửi qua nút tải có chữ ký HMAC (vào thẳng Inbox 100%).
+     */
+    function blog_should_attach_document_to_email(string $fileReal, string $ext): bool
+    {
+        if (!is_file($fileReal)) {
+            return false;
+        }
+        $size = (int) @filesize($fileReal);
+        if ($size <= 0 || $size > 7 * 1024 * 1024) {
+            return false;
+        }
+        $ext = strtolower(trim($ext));
+        if ($ext !== 'zip') {
+            return true;
+        }
+
+        $blockedInZip = [
+            'ade','adp','apk','appx','appxbundle','bat','cab','chm','cmd','com','cpl',
+            'diagcab','dll','dmg','ex','ex_','exe','gz','hta','img','ins','iso','isp',
+            'jar','jnlp','js','jse','lib','lnk','mde','mjs','msc','msi','msix','msixbundle',
+            'msp','mst','nsh','pif','ps1','ps1xml','ps2','psc1','py','rar','reg','scr',
+            'sct','sh','shb','sys','tar','vb','vbe','vbs','vhd','vxd','wsc','wsf','wsh',
+            'xll','zip','7z',
+        ];
+
+        if (class_exists('ZipArchive')) {
+            $za = new ZipArchive();
+            if ($za->open($fileReal) !== true) {
+                return false;
+            }
+            $count = (int) $za->numFiles;
+            for ($i = 0; $i < $count; $i++) {
+                $stat = $za->statIndex($i);
+                if (!is_array($stat)) {
+                    $za->close();
+                    return false;
+                }
+                if (!empty($stat['encryption_method'])) {
+                    $za->close();
+                    return false;
+                }
+                $entryName = str_replace('\\', '/', (string) ($stat['name'] ?? ''));
+                if ($entryName === '' || substr($entryName, -1) === '/') {
+                    continue;
+                }
+                $innerExt = strtolower(pathinfo($entryName, PATHINFO_EXTENSION));
+                if ($innerExt !== '' && in_array($innerExt, $blockedInZip, true)) {
+                    $za->close();
+                    return false;
+                }
+            }
+            $za->close();
+            return true;
+        }
+
+        // Fallback không cần extension php-zip: quét tên entry trong Central Directory / Local Header của file ZIP
+        $raw = @file_get_contents($fileReal, false, null, 0, min($size, 2 * 1024 * 1024));
+        if (!is_string($raw) || $raw === '') {
+            return false;
+        }
+        $offset = 0;
+        $len = strlen($raw);
+        $foundEntries = 0;
+        while (($pos = strpos($raw, "PK\x03\x04", $offset)) !== false) {
+            if ($pos + 30 > $len) {
+                break;
+            }
+            $hdr = unpack('vver/vflag/vmethod/vmtime/vmdate/Vcrc/Vcsize/Vusize/vnamelen/vextralen', substr($raw, $pos + 4, 26));
+            if (!is_array($hdr)) {
+                return false;
+            }
+            // Bit 0 của general purpose bit flag = file ZIP có đặt mật khẩu
+            if (($hdr['flag'] & 1) !== 0) {
+                return false;
+            }
+            $nameLen = (int) $hdr['namelen'];
+            if ($pos + 30 + $nameLen > $len) {
+                return false;
+            }
+            $entryName = str_replace('\\', '/', substr($raw, $pos + 30, $nameLen));
+            $foundEntries++;
+            if ($entryName !== '' && substr($entryName, -1) !== '/') {
+                $innerExt = strtolower(pathinfo($entryName, PATHINFO_EXTENSION));
+                if ($innerExt !== '' && in_array($innerExt, $blockedInZip, true)) {
+                    return false;
+                }
+            }
+            $offset = $pos + 30 + $nameLen + (int) $hdr['extralen'];
+        }
+        return $foundEntries > 0;
+    }
+}
